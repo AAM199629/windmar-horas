@@ -8,6 +8,7 @@ import { getSedeColor } from '@/lib/constants'
 import FunnelBars, { type FunnelStageView } from './components/FunnelBars'
 import MentorTable, { type MentorRowView } from './components/MentorTable'
 import BreakdownTable, { type BreakdownRowView } from './components/BreakdownTable'
+import GraduadosTable, { type GraduadosView } from './components/GraduadosTable'
 
 // ─── Tokens (mismo bloque que VentasDashboard / FinanceDashboard) ────────────
 const BLUE = '#1D429B', NAVY = '#21274E', ORANGE = '#F89B24'
@@ -58,7 +59,7 @@ interface Kpis {
   tasaCita: number | null; showRate: number | null; noShows: number
   citadosDesdeVentana: number; coberturaVentana: number | null; fastTrack: number
   presentesEnFecha: number; presentesCitadosAqui: number
-  graduados: number; conVenta: number
+  graduados: number; graduadosSinFecha: number; conVenta: number
   tasaGraduacion: number | null; tasaPrimeraVenta: number | null
   diasMedianosPrimeraVenta: number | null
 }
@@ -79,6 +80,8 @@ interface Summary {
   sources: SourceRowView[]
   breakdown: { source: BreakdownRowView[]; sede: BreakdownRowView[]; formulario: BreakdownRowView[] }
   mentores: MentorRowView[]
+  /** Graduados por fecha de graduación, eje independiente del ancla del Solar. */
+  graduados: GraduadosView | null
   outcomesDisponibles: boolean
   sesionesColapsadas: boolean
 }
@@ -446,10 +449,10 @@ export default function ReclutamientoDashboard() {
               sub={`${k.asistieron.toLocaleString('en-US')} asistieron · ${k.noShows.toLocaleString('en-US')} no-shows${k.fastTrack ? ` · ${k.fastTrack} fast-track` : ''}`}
             />
             <KpiCard
-              label="Tasa de graduación" color={ORANGE} glow={ORANGE} animOn={animOn}
+              label="Graduación de la cohorte" color={ORANGE} glow={ORANGE} animOn={animOn}
               isGauge gaugePct={(k.tasaGraduacion ?? 0) / 100}
               sub={data.outcomesDisponibles
-                ? `${k.graduados.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} promovidos a Consultor`
+                ? `${k.graduados.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} de ESTE Solar ya son Consultor`
                 : 'requiere el link a Sales Team'}
             />
             <KpiCard
@@ -582,6 +585,42 @@ export default function ReclutamientoDashboard() {
                 : undefined}
             />
           </div>
+
+          {/* ── Graduados del período ──
+              Única sección con su propio eje de fecha: cuenta por fecha de
+              graduación, no por la cohorte del Solar. Ver el comentario de
+              getGraduadosEnRango() en lib/reclutamiento.ts. */}
+          {data.graduados && (
+            <div style={{ ...CARD, marginBottom: 22 }}>
+              <p style={EYEBROW}>Por fecha de graduación, no por cohorte</p>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
+                <h2 style={{ ...SECTION_TITLE, marginBottom: 0 }}>Graduados del período</h2>
+                <span style={{ fontFamily: DISPLAY, fontSize: 38, lineHeight: 1, color: ORANGE }}>
+                  {data.graduados.rows.length}
+                </span>
+                <span style={{ fontSize: 12, color: GREY, fontWeight: 600 }}>
+                  {fmtFecha(data.graduados.from)} → {fmtFecha(data.graduados.to)}
+                  {data.graduados.diasMedianos !== null && (
+                    <> · mediana de {data.graduados.diasMedianos} días desde su Solar</>
+                  )}
+                </span>
+              </div>
+              <div style={{ ...ACCENT_RULE, marginTop: 10 }} />
+
+              <p style={{ fontSize: 12.5, color: GREY, lineHeight: 1.6, marginBottom: 16, maxWidth: 760 }}>
+                Cuenta a todo el que fue promovido a Consultor dentro del rango, sin importar
+                cuándo tomó el Solar Academy. El resto del dashboard sigue la cohorte del Solar;
+                como entre el Solar y la graduación pasan <strong>103 días</strong> de mediana,
+                por esa vía casi nadie aparecería en su propio mes.
+                {k.graduadosSinFecha > 0 && (
+                  <> Aparte, {k.graduadosSinFecha} de la cohorte cuentan como graduados por su rol
+                  pero no tienen fecha de promoción en Zoho, así que no caen en ningún mes.</>
+                )}
+              </p>
+
+              <GraduadosTable data={data.graduados} />
+            </div>
+          )}
 
           {/* ── Mentores ── */}
           <div style={CARD}>

@@ -464,8 +464,15 @@ export interface RecruitKpis {
   /** De los presentes, cuántos estaban citados para este Solar. */
   presentesCitadosAqui: number
   graduados: number
+  /** De esos graduados, cuántos no tienen consultor_start_date. No se les puede
+   *  asignar un mes, así que no aparecen en "Graduados del período". */
+  graduadosSinFecha: number
   conVenta: number
-  /** Graduados / Asistieron */
+  /** Graduados / Asistieron. Es una tasa de COHORTE: de los que tomaron este
+   *  Solar, cuántos ya son Consultor hoy. Como la mediana Solar → graduación es
+   *  de 103 días, un Solar reciente va a dar casi 0 — eso no es una caída, es
+   *  que todavía no pasó el tiempo. Para contar graduaciones por mes está
+   *  getGraduadosEnRango(). */
   tasaGraduacion: number | null
   /**
    * Con venta / Asistieron. El denominador NO son los graduados: un Trainee
@@ -489,11 +496,11 @@ export function buildKpis(c: Cohorts, outcomes: Map<string, MemberOutcome> = new
   const citadosIds  = new Set(c.citados.map(r => r.recruitmentId))
   const citadosDesdeVentana = c.citados.filter(r => llamadosIds.has(r.recruitmentId)).length
 
-  let graduados = 0, conVenta = 0
+  let graduados = 0, graduadosSinFecha = 0, conVenta = 0
   const lags: number[] = []
   for (const r of c.asistieron) {
     const o = r.salesTeamMatchingId ? outcomes.get(r.salesTeamMatchingId) : undefined
-    if (o?.graduado) graduados++
+    if (o?.graduado) { graduados++; if (!o.graduacion) graduadosSinFecha++ }
     if (o?.firstSale) {
       conVenta++
       const base = asistioDate(r)
@@ -515,7 +522,7 @@ export function buildKpis(c: Cohorts, outcomes: Map<string, MemberOutcome> = new
     fastTrack: c.fastTrack.length,
     presentesEnFecha: c.presentesEnFecha.length,
     presentesCitadosAqui: c.presentesEnFecha.filter(r => citadosIds.has(r.recruitmentId)).length,
-    graduados, conVenta,
+    graduados, graduadosSinFecha, conVenta,
     tasaGraduacion:   asistieron ? (graduados / asistieron) * 100 : null,
     tasaPrimeraVenta: asistieron ? (conVenta / asistieron) * 100 : null,
     diasMedianosPrimeraVenta: median(lags),
@@ -585,6 +592,10 @@ export interface MemberOutcome {
   memberId: string
   /** Graduado = promovido de Trainee a Consultor. */
   graduado: boolean
+  /** ISO date de la promoción a Consultor, o null. Hay 322 miembros que cuentan
+   *  como graduados por su rol pero no tienen esta fecha, así que no se les
+   *  puede asignar un mes: ver `graduadosSinFecha` en los KPIs. */
+  graduacion: string | null
   /** ISO date de la primera venta activa, o null. */
   firstSale: string | null
 }
@@ -640,6 +651,7 @@ export async function getMemberOutcomes(memberIds: string[]): Promise<Map<string
     out.set(String(r.member_id), {
       memberId: String(r.member_id),
       graduado: Boolean(r.consultor_start_date) || (Boolean(r.sales_role) && r.sales_role !== 'Trainee'),
+      graduacion: r.consultor_start_date ? toIso(r.consultor_start_date) : null,
       firstSale: r.first_sale ? toIso(r.first_sale) : null,
     })
   }
@@ -769,6 +781,158 @@ export async function loadRecruitRows(f: RecruitFilters = {}): Promise<RecruitDa
   const { rows } = await pool.query(`${SELECT_ROW}\n  ${where}`, params)
   const mapped = rows.map(mapRow)
   return { rows: mapped, source: 'redshift', lastDate: maxDate(mapped) }
+}
+
+// ─── Graduados por fecha de graduación ───────────────────────────────────────
+//
+// Eje de fecha independiente del ancla del Solar, a propósito.
+//
+// El resto del dashboard sigue una cohorte: se fija una fecha de Solar y todo
+// se mide sobre la gente que pasó por ahí. Para graduaciones eso esconde casi
+// todo, porque el proceso tarda. Medido sobre los 43 graduados de 2026 que
+// tienen record de reclutamiento, la mediana entre el Solar y la promoción a
+// Consultor es de 103 días y solo 2 graduaron el mismo mes en que tomaron el
+// Solar. Septiembre 2026 es el caso típico: la cohorte anclada daba 3, y los
+// que de verdad graduaron ese mes fueron 5 — con Solares de dic 2025 a jul 2026.
+//
+// Por eso esta consulta arranca en dim_sales_team_member y filtra por
+// consultor_start_date; el record de reclutamiento se busca DESPUÉS, solo para
+// poder mostrar de qué Solar salió cada quien.
+
+export interface GraduadoRow {
+  memberId: string
+  nombre: string
+  /** ISO date de la promoción a Consultor. */
+  graduacion: string
+  rol: string | null
+  /** Fecha del Solar al que asistió, si tiene record de reclutamiento. */
+  solar: string | null
+  /** Días entre el Solar y la graduación. */
+  diasDesdeSolar: number | null
+  source: string | null
+  sede: string | null
+  mentor: string | null
+}
+
+export interface GraduadosPeriodo {
+  from: string
+  to: string
+  rows: GraduadoRow[]
+  /** Mediana de días Solar → graduación, sobre los que tienen ambas fechas. */
+  diasMedianos: number | null
+  /**
+   * Graduados del período sin record en Sales Recruitment. No se les puede
+   * atribuir sede, source ni formulario, así que cualquiera de esos filtros
+   * los deja fuera; la UI lo dice en vez de encogerse en silencio.
+   */
+  sinRecord: number
+  /** Cuántos quedaron fuera por los filtros de atributo. */
+  excluidosPorFiltro: number
+}
+
+/** Hoy en ISO, en UTC — mismo criterio que toIso() para fechas de calendario. */
+function todayIso(): string {
+  const d = new Date()
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
+}
+
+function monthsAgoIso(n: number): string {
+  const d = new Date()
+  d.setUTCMonth(d.getUTCMonth() - n)
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
+}
+
+/** El rango de graduación: el del Solar si hay ancla, si no la misma ventana
+ *  por defecto que usa loadRecruitRows. */
+export function resolveGradRange(f: RecruitFilters): { from: string; to: string } {
+  if (f.solarFrom || f.solarTo) {
+    return { from: f.solarFrom ?? '1900-01-01', to: f.solarTo ?? f.solarFrom ?? todayIso() }
+  }
+  return { from: monthsAgoIso(NO_ANCHOR_MONTHS), to: todayIso() }
+}
+
+export async function getGraduadosEnRango(f: RecruitFilters = {}): Promise<GraduadosPeriodo> {
+  const { from, to } = resolveGradRange(f)
+  const vacio: GraduadosPeriodo = { from, to, rows: [], diasMedianos: null, sinRecord: 0, excluidosPorFiltro: 0 }
+  if (!(await recruitTableExists())) return vacio
+
+  const pool = getRedshiftPool()
+  // consultor_start_date es varchar ISO ('2026-09-24T00:00:00+00:00'), así que
+  // se recorta a 10 y se compara como texto: el orden lexicográfico de ISO es
+  // el cronológico. Castear la columna entera obligaría a leerla toda.
+  const { rows } = await pool.query(
+    `
+    SELECT m.member_id,
+           m.full_name,
+           LEFT(m.consultor_start_date, 10) AS graduacion,
+           m.sales_role,
+           src.source,
+           g.presencial_o_virtual,
+           src.form_id,
+           mentor.full_name AS mentor_nombre,
+           ${ASISTIO_SQL}   AS solar
+    FROM dw_zoho.dim_sales_team_member m
+    LEFT JOIN ${SR}.dim_recruit_staff       st  ON st.sales_team_matching_id = m.member_id
+    LEFT JOIN ${SR}.fact_sales_recruitment  f   ON f.id_recruit_staff        = st.id_recruit_staff
+    LEFT JOIN ${SR}.dim_recruit_timeline    t   ON t.id_recruit_timeline     = f.id_recruit_timeline
+    LEFT JOIN ${SR}.dim_recruit_source      src ON src.id_recruit_source     = f.id_recruit_source
+    LEFT JOIN ${SR}.dim_recruit_geography   g   ON g.id_recruit_geography    = f.id_recruit_geography
+    LEFT JOIN dw_zoho.dim_sales_team_member mentor ON mentor.member_id = st.mentor_asignado_id
+    WHERE LEFT(m.consultor_start_date, 10) BETWEEN $1 AND $2
+    `,
+    [from, to],
+  )
+
+  // Una persona puede tener más de un record de reclutamiento (volvió a
+  // aplicar). Se queda uno solo por miembro, el del Solar más reciente, para
+  // que el conteo sea de personas y no de records.
+  const porMiembro = new Map<string, GraduadoRow>()
+  for (const r of rows) {
+    const memberId = String(r.member_id)
+    const { sede } = parseSolarAcademySede((r.presencial_o_virtual as string) ?? null)
+    const solar = r.solar ? toIso(r.solar) : null
+    const graduacion = String(r.graduacion)
+    const row: GraduadoRow = {
+      memberId,
+      nombre: (r.full_name as string) || '—',
+      graduacion,
+      rol: (r.sales_role as string) || null,
+      solar,
+      diasDesdeSolar: solar
+        ? Math.round((Date.parse(graduacion) - Date.parse(solar)) / 86_400_000)
+        : null,
+      source: r.source ? String(r.source).trim() || null : null,
+      sede: r.presencial_o_virtual ? sede : null,
+      mentor: ((r.mentor_nombre as string) ?? '').trim() || null,
+    }
+    const prev = porMiembro.get(memberId)
+    if (!prev || (row.solar && (!prev.solar || row.solar > prev.solar))) porMiembro.set(memberId, row)
+  }
+
+  const todos = [...porMiembro.values()]
+  const sinRecord = todos.filter(r => !r.solar && !r.source && !r.sede).length
+
+  // Los filtros de atributo viven en el record de reclutamiento. Sin record no
+  // hay cómo evaluarlos, así que un filtro activo deja a esa persona fuera.
+  const { sede, source, formulario, horario } = f
+  const hayFiltroAtributo = Boolean(sede || source || formulario || horario)
+  const filtradas = hayFiltroAtributo
+    ? todos.filter(r => {
+        if (sede   && r.sede   !== sede)   return false
+        if (source && r.source !== source) return false
+        return true
+      })
+    : todos
+
+  const lags = filtradas.map(r => r.diasDesdeSolar).filter((d): d is number => d !== null)
+
+  return {
+    from, to,
+    rows: filtradas.sort((a, b) => a.graduacion.localeCompare(b.graduacion) || a.nombre.localeCompare(b.nombre, 'es')),
+    diasMedianos: median(lags),
+    sinRecord,
+    excluidosPorFiltro: todos.length - filtradas.length,
+  }
 }
 
 /** Opciones de los filtros, sobre el universo completo y en una sola query. */
