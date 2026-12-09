@@ -20,6 +20,11 @@
 // regresaban (primera venta desde 2019) y 6 de 16 "graduados" ya eran Consultor
 // antes de ese Solar — todo eso se le acreditaba al mentor nuevo.
 //
+// "Graduados del período" NO es de la cohorte: son los que llegaron a la 4ta
+// venta dentro del rango, vengan del Solar que vengan — los mismos del KPI de
+// arriba, así que el total cuadra con él. Como cohorte daba casi 0 en un mes
+// reciente (nov 2026: 1 en la tabla contra 11 en el KPI).
+//
 // La fila "Sin mentor" va al final y no tiene Asignados: antes sumaba ahí a
 // todos los citados sin mentor, y el total de "Asignados" era en realidad el
 // tamaño de la cohorte.
@@ -95,7 +100,7 @@ export default function MentorTable({ rows, outcomesDisponibles }: MentorTablePr
             <Th align="right" title="Tienen fecha de «Reunión con mentor» en Zoho">Reunión</Th>
             <Th align="right" title="Hicieron al menos una venta DESPUÉS de su Solar">Con 1ra venta</Th>
             <Th align="right" title="Creados en Sales Team, típicamente a raíz de la primera venta">Sales Team</Th>
-            <Th align="right" title="Llegaron a 4 ventas después de su Solar">Graduados</Th>
+            <Th align="right" title="Llegaron a la 4ta venta (contada desde su Solar) dentro del rango de fechas, vengan del Solar que vengan. Es el mismo conteo que el KPI «Graduados · 4ta venta».">Graduados del período</Th>
           </tr>
         </thead>
         <tbody>
@@ -125,7 +130,10 @@ export default function MentorTable({ rows, outcomesDisponibles }: MentorTablePr
 
     <p style={{ fontSize: 10.5, color: '#8A8A8F', marginTop: 12, lineHeight: 1.5, fontFamily: "'Montserrat', sans-serif" }}>
       Las columnas siguen el orden del proceso: se asigna mentor, asisten al Solar, reunión,
-      primera venta, creación en Sales Team y graduación (4ta venta). Las ventas se cuentan
+      primera venta, creación en Sales Team y graduación (4ta venta). <strong>Graduados del
+      período</strong> cuenta a quienes llegaron a la 4ta venta dentro del rango de fechas, sin
+      importar de qué Solar vienen —el mismo número del KPI de arriba—, así que un mentor puede
+      tener graduados aunque no tenga asignados en estos Solares. Las ventas se cuentan
       solo desde el Solar de cada persona, así que un vendedor que regresa no le suma al
       mentor nuevo lo que vendió antes; y quien ya tenía 4+ ventas antes de su Solar (un
       veterano que regresa) no cuenta ni como 1ra venta ni como graduado. La fila <strong>Sin mentor</strong> son los citados sin

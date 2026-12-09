@@ -20,6 +20,10 @@ export interface GraduadoRowView {
   source: string | null
   sede: string | null
   mentor: string | null
+  ventas: Array<{
+    n: number; fecha: string; dealId: string; stage: string | null
+    monto: number | null; kw: number | null; baterias: number | null; linkCrm: string | null
+  }>
 }
 
 export interface GraduadosView {

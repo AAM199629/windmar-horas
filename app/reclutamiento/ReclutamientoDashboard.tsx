@@ -9,6 +9,7 @@ import FunnelBars, { type FunnelStageView } from './components/FunnelBars'
 import MentorTable, { type MentorRowView } from './components/MentorTable'
 import BreakdownTable, { type BreakdownRowView } from './components/BreakdownTable'
 import GraduadosTable, { type GraduadosView } from './components/GraduadosTable'
+import GraduadosModal from './components/GraduadosModal'
 
 // ─── Tokens (mismo bloque que VentasDashboard / FinanceDashboard) ────────────
 const BLUE = '#1D429B', NAVY = '#21274E', ORANGE = '#F89B24'
@@ -120,6 +121,7 @@ export default function ReclutamientoDashboard() {
   const [filtrosAbiertos, setFiltrosAbiertos] = useState(false)
   const [pieMode, setPieMode] = useState<PieMode>('citados')
   const [dim, setDim] = useState<BreakdownDim>('source')
+  const [verGraduados, setVerGraduados] = useState(false)
 
   const [data, setData] = useState<Summary | null>(null)
   const [loading, setLoading] = useState(true)
@@ -441,13 +443,29 @@ export default function ReclutamientoDashboard() {
             {/* Graduados del período: los que llegaron a la 4ta venta dentro del
                 rango de fechas, sin importar de qué Solar vienen. Es el único
                 KPI que no es de la cohorte — ver getGraduadosEnRango(). */}
-            <KpiCard
-              label="Graduados · 4ta venta" color={NAVY} glow={NAVY} animOn={animOn}
-              value={data.graduados?.rows.length ?? 0}
-              sub={data.graduados
-                ? `llegaron a 4 ventas del ${fmtFecha(data.graduados.from)} al ${fmtFecha(data.graduados.to)}${data.graduados.diasMedianos !== null ? ` · mediana ${data.graduados.diasMedianos} días desde su Solar` : ''}`
-                : 'no disponible'}
-            />
+            <div
+              role={data.graduados ? 'button' : undefined}
+              tabIndex={data.graduados ? 0 : undefined}
+              aria-label="Ver detalle de graduados"
+              onClick={() => data.graduados && setVerGraduados(true)}
+              onKeyDown={e => { if (data.graduados && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setVerGraduados(true) } }}
+              className="kpi-clicable"
+              style={{ cursor: data.graduados ? 'pointer' : 'default', borderRadius: 22, position: 'relative' }}
+            >
+              <KpiCard
+                label="Graduados · 4ta venta" color={NAVY} glow={NAVY} animOn={animOn}
+                value={data.graduados?.rows.length ?? 0}
+                sub={data.graduados
+                  ? `llegaron a 4 ventas del ${fmtFecha(data.graduados.from)} al ${fmtFecha(data.graduados.to)}${data.graduados.diasMedianos !== null ? ` · mediana ${data.graduados.diasMedianos} días desde su Solar` : ''}`
+                  : 'no disponible'}
+              />
+              {data.graduados && (
+                <span style={{
+                  position: 'absolute', top: 22, right: 22, fontSize: 11, fontWeight: 700,
+                  color: BLUE, background: '#EEF3FD', borderRadius: 999, padding: '3px 10px',
+                }}>Ver detalle →</span>
+              )}
+            </div>
             <KpiCard
               label="Tasa de cita" color={BLUE} glow={BLUE} animOn={animOn}
               isGauge gaugePct={(k.tasaCita ?? 0) / 100}
@@ -628,6 +646,10 @@ export default function ReclutamientoDashboard() {
 
               <GraduadosTable data={data.graduados} />
             </div>
+          )}
+
+          {verGraduados && data.graduados && (
+            <GraduadosModal data={data.graduados} onClose={() => setVerGraduados(false)} />
           )}
 
           {/* ── Mentores ── */}

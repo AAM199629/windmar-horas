@@ -418,7 +418,11 @@ export interface MentorRow {
   asistieron: number
   reunionMentor: number
   salesTeam: number
-  /** Llegaron a 4 ventas DESPUÉS de su Solar. */
+  /** Graduados DEL PERÍODO con este mentor: llegaron a la 4ta venta dentro del
+   *  rango de fechas, vengan del Solar que vengan. Es el mismo conteo que el
+   *  KPI "Graduados · 4ta venta", así que el total de la columna cuadra con él.
+   *  Antes era "de la cohorte de estos Solares, cuántos ya graduaron", que para
+   *  un mes reciente da casi 0 (nov 2026: 1 contra 11 del KPI). */
   graduados: number
   /** Hicieron una venta DESPUÉS de su Solar. */
   conVenta: number
@@ -427,6 +431,7 @@ export interface MentorRow {
 export function buildMentorRoster(
   c: Cohorts,
   outcomes: Map<string, MemberOutcome> = new Map(),
+  graduadosPeriodo: Array<Pick<GraduadoRow, 'mentor'>> = [],
 ): MentorRow[] {
   const asistieronIds = new Set(c.asistieron.map(r => r.recruitmentId))
   const map = new Map<string, MentorRow>()
@@ -440,14 +445,21 @@ export function buildMentorRoster(
     if (asistieronIds.has(r.recruitmentId)) m.asistieron++
     if (r.stages.reunionMentor) m.reunionMentor++
     if (r.salesTeamCreatedDate) m.salesTeam++
-    const { primeraVenta, graduacion } = outcomeDesdeSolar(r, outcomes)
-    if (graduacion) m.graduados++
+    const { primeraVenta } = outcomeDesdeSolar(r, outcomes)
     if (primeraVenta) m.conVenta++
+  }
+  // Los graduados del período pueden tener un mentor que no tiene a nadie en
+  // estos Solares: se le abre su fila igual, con lo demás en 0.
+  for (const g of graduadosPeriodo) {
+    const key = g.mentor || MENTOR_SIN_ASIGNAR
+    let m = map.get(key)
+    if (!m) { m = { mentor: key, asignados: 0, personas: 0, asistieron: 0, reunionMentor: 0, salesTeam: 0, graduados: 0, conVenta: 0 }; map.set(key, m) }
+    m.graduados++
   }
   // "Sin mentor" al final: no es un mentor, es lo que quedó sin asignar.
   return [...map.values()].sort((a, b) =>
     Number(a.mentor === MENTOR_SIN_ASIGNAR) - Number(b.mentor === MENTOR_SIN_ASIGNAR) ||
-    b.asignados - a.asignados || b.asistieron - a.asistieron)
+    b.asignados - a.asignados || b.asistieron - a.asistieron || b.graduados - a.graduados)
 }
 
 export interface RecruitKpis {
@@ -862,6 +874,20 @@ export interface GraduadoRow {
   source: string | null
   sede: string | null
   mentor: string | null
+  /** Las 4 ventas (desde el Solar) con las que graduó, en orden. */
+  ventas: VentaDetalle[]
+}
+
+export interface VentaDetalle {
+  /** 1..4: qué número de venta fue desde el Solar. */
+  n: number
+  fecha: string
+  dealId: string
+  stage: string | null
+  monto: number | null
+  kw: number | null
+  baterias: number | null
+  linkCrm: string | null
 }
 
 export interface GraduadosPeriodo {
@@ -941,29 +967,79 @@ export async function getGraduadosEnRango(f: RecruitFilters = {}): Promise<Gradu
       GROUP BY 1
     ),
     n AS (
-      SELECT r1.mid, v.d,
+      SELECT r1.mid, v.d, v.zoho_deal_id,
              ROW_NUMBER() OVER (PARTITION BY r1.mid ORDER BY v.d, v.zoho_deal_id) AS rn
       FROM r1
       JOIN ventas v ON v.em = r1.em AND v.d >= r1.solar
+    ),
+    grad AS (
+      SELECT mid FROM n
+      WHERE rn = ${VENTAS_PARA_GRADUAR} AND d BETWEEN $1 AND $2
+    ),
+    -- Detalle de las ventas con las que graduó. fact_deals puede traer más de
+    -- una fila por deal, así que se colapsa por zoho_deal_id.
+    det AS (
+      SELECT fd.zoho_deal_id,
+             MAX(fd.amount)          AS monto,
+             MAX(fd.system_size_kw1) AS kw,
+             MAX(fd.battery_qty)     AS baterias,
+             MAX(fd.link_crm)        AS link_crm,
+             MAX(dsr.stage)          AS stage
+      FROM dwh.fact_deals fd
+      JOIN dwh.dim_status_reason dsr
+        ON dsr.id_status_reason = fd.id_status_reason AND dsr.is_current = true
+      WHERE fd.zoho_deal_id IN (
+        SELECT n.zoho_deal_id FROM n JOIN grad ON grad.mid = n.mid
+        WHERE n.rn <= ${VENTAS_PARA_GRADUAR})
+      GROUP BY 1
     )
     SELECT r1.mid AS member_id, r1.full_name, r1.sales_role,
            LEFT(r1.consultor_start_date, 10) AS promocion,
            r1.solar, r1.source, r1.form_id, r1.presencial_o_virtual, r1.mentor_nombre,
-           n.d AS graduacion,
-           COALESCE(p.n, 0) AS previas
+           COALESCE(p.n, 0) AS previas,
+           n.rn, n.d, n.zoho_deal_id,
+           det.monto, det.kw, det.baterias, det.link_crm, det.stage
     FROM n
-    JOIN r1 ON r1.mid = n.mid
+    JOIN grad ON grad.mid = n.mid
+    JOIN r1   ON r1.mid   = n.mid
     LEFT JOIN previas p ON p.mid = n.mid
-    WHERE n.rn = ${VENTAS_PARA_GRADUAR}
-      AND n.d BETWEEN $1 AND $2
+    LEFT JOIN det ON det.zoho_deal_id = n.zoho_deal_id
+    WHERE n.rn <= ${VENTAS_PARA_GRADUAR}
+    ORDER BY n.mid, n.rn
     `,
     [from, to],
   )
 
-  const veteranos = rows.filter((r: Record<string, unknown>) => Number(r.previas) >= VENTAS_PARA_GRADUAR).length
-  const nuevos = rows.filter((r: Record<string, unknown>) => Number(r.previas) < VENTAS_PARA_GRADUAR)
+  // Una fila por venta (rn 1..4): se agrupan por persona.
+  const porMiembro = new Map<string, Record<string, unknown>[]>()
+  for (const r of rows as Record<string, unknown>[]) {
+    const k = String(r.member_id)
+    const arr = porMiembro.get(k) ?? []
+    arr.push(r)
+    porMiembro.set(k, arr)
+  }
+  const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v))
+  const personas = [...porMiembro.values()].map(vs => {
+    vs.sort((a, b) => Number(a.rn) - Number(b.rn))
+    const ventas: VentaDetalle[] = vs.map(v => ({
+      n: Number(v.rn),
+      fecha: toIso(v.d),
+      dealId: String(v.zoho_deal_id ?? ''),
+      stage: (v.stage as string) || null,
+      monto: num(v.monto),
+      // system_size_kw1 viene en watts pese al nombre (3280 = 3.28 kW).
+      kw: num(v.kw) !== null ? Number(v.kw) / 1000 : null,
+      baterias: num(v.baterias),
+      linkCrm: (v.link_crm as string) || null,
+    }))
+    const ultima: Record<string, unknown> = { ...vs[vs.length - 1], graduacion: vs[vs.length - 1].d }
+    return Object.assign(ultima, { ventas })
+  })
 
-  const todos: Array<GraduadoRow & { horario: SolarAcademyHorario; formulario: string }> = nuevos.map((r: Record<string, unknown>) => {
+  const veteranos = personas.filter(r => Number(r.previas) >= VENTAS_PARA_GRADUAR).length
+  const nuevos = personas.filter(r => Number(r.previas) < VENTAS_PARA_GRADUAR)
+
+  const todos: Array<GraduadoRow & { horario: SolarAcademyHorario; formulario: string }> = nuevos.map(r => {
     const { sede, horario } = parseSolarAcademySede((r.presencial_o_virtual as string) ?? null)
     const solar = toIso(r.solar)
     const graduacion = toIso(r.graduacion)
@@ -978,6 +1054,7 @@ export async function getGraduadosEnRango(f: RecruitFilters = {}): Promise<Gradu
       source: r.source ? String(r.source).trim() || null : null,
       sede: r.presencial_o_virtual ? sede : null,
       mentor: ((r.mentor_nombre as string) ?? '').trim() || null,
+      ventas: r.ventas,
       horario,
       formulario: formLabel((r.form_id as string) ?? null),
     }

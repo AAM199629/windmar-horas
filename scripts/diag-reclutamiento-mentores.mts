@@ -17,7 +17,8 @@ const uni = cohortUniverse(c)
 const ids = [...new Set(uni.map(r => r.salesTeamMatchingId).filter(Boolean))] as string[]
 const out = await getMemberOutcomes(ids)
 const k = buildKpis(c, out)
-const m = buildMentorRoster(c, out)
+const g0 = await getGraduadosEnRango(f)
+const m = buildMentorRoster(c, out, g0.rows)
 
 h(`Cohorte de Solares ${from} → ${to}`)
 console.log("KPIs:", { asistieron: k.asistieron, veteranos: k.veteranos, graduados: k.graduados, conVenta: k.conVenta, medianaDias1raVenta: k.diasMedianosPrimeraVenta })
@@ -33,6 +34,7 @@ console.log({ ventasAntesDelSolar: malas })
 h('Graduados · 4ta venta en el rango')
 const g = await getGraduadosEnRango(f)
 console.log({ n: g.rows.length, mediana: g.diasMedianos, excluidos: g.excluidosPorFiltro, veteranos: g.veteranos })
+console.log('Primer graduado, ventas:', g.rows[0]?.ventas)
 console.table(g.rows.map(r => ({ nombre: r.nombre, solar: r.solar, cuarta: r.graduacion, dias: r.diasDesdeSolar, zoho: r.promocionZoho, rol: r.rol, mentor: r.mentor })))
 
 h('¿Se llena "Reunión con mentor"? (por mes de Solar, 2026)')
