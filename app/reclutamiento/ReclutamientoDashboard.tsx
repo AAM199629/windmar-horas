@@ -59,7 +59,7 @@ interface Kpis {
   tasaCita: number | null; showRate: number | null; noShows: number
   citadosDesdeVentana: number; coberturaVentana: number | null; fastTrack: number
   presentesEnFecha: number; presentesCitadosAqui: number
-  graduados: number; graduadosSinFecha: number; conVenta: number
+  graduados: number; conVenta: number; veteranos: number
   tasaGraduacion: number | null; tasaPrimeraVenta: number | null
   diasMedianosPrimeraVenta: number | null
 }
@@ -80,7 +80,7 @@ interface Summary {
   sources: SourceRowView[]
   breakdown: { source: BreakdownRowView[]; sede: BreakdownRowView[]; formulario: BreakdownRowView[] }
   mentores: MentorRowView[]
-  /** Graduados por fecha de graduación, eje independiente del ancla del Solar. */
+  /** Graduados (4ta venta) por fecha de esa venta, eje independiente del ancla del Solar. */
   graduados: GraduadosView | null
   outcomesDisponibles: boolean
   sesionesColapsadas: boolean
@@ -437,7 +437,17 @@ export default function ReclutamientoDashboard() {
       {!loading && !error && k && data && data.dataSource !== 'none' && (
         <>
           {/* ── KPIs ── */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16, marginBottom: 22 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 22 }}>
+            {/* Graduados del período: los que llegaron a la 4ta venta dentro del
+                rango de fechas, sin importar de qué Solar vienen. Es el único
+                KPI que no es de la cohorte — ver getGraduadosEnRango(). */}
+            <KpiCard
+              label="Graduados · 4ta venta" color={NAVY} glow={NAVY} animOn={animOn}
+              value={data.graduados?.rows.length ?? 0}
+              sub={data.graduados
+                ? `llegaron a 4 ventas del ${fmtFecha(data.graduados.from)} al ${fmtFecha(data.graduados.to)}${data.graduados.diasMedianos !== null ? ` · mediana ${data.graduados.diasMedianos} días desde su Solar` : ''}`
+                : 'no disponible'}
+            />
             <KpiCard
               label="Tasa de cita" color={BLUE} glow={BLUE} animOn={animOn}
               isGauge gaugePct={(k.tasaCita ?? 0) / 100}
@@ -452,14 +462,14 @@ export default function ReclutamientoDashboard() {
               label="Graduación de la cohorte" color={ORANGE} glow={ORANGE} animOn={animOn}
               isGauge gaugePct={(k.tasaGraduacion ?? 0) / 100}
               sub={data.outcomesDisponibles
-                ? `${k.graduados.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} de ESTE Solar ya son Consultor`
+                ? `${k.graduados.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} de ESTE Solar ya llegaron a 4 ventas`
                 : 'requiere el link a Sales Team'}
             />
             <KpiCard
               label="Con primera venta" color="#9B6BFF" glow="#9B6BFF" animOn={animOn}
               isGauge gaugePct={(k.tasaPrimeraVenta ?? 0) / 100}
               sub={data.outcomesDisponibles
-                ? `${k.conVenta.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} vendieron · mediana ${k.diasMedianosPrimeraVenta ?? '—'} días`
+                ? `${k.conVenta.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} vendieron después del Solar · mediana ${k.diasMedianosPrimeraVenta ?? '—'} días`
                 : 'requiere el link a Sales Team'}
             />
           </div>
@@ -592,7 +602,7 @@ export default function ReclutamientoDashboard() {
               getGraduadosEnRango() en lib/reclutamiento.ts. */}
           {data.graduados && (
             <div style={{ ...CARD, marginBottom: 22 }}>
-              <p style={EYEBROW}>Por fecha de graduación, no por cohorte</p>
+              <p style={EYEBROW}>Por fecha de la 4ta venta, no por cohorte</p>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
                 <h2 style={{ ...SECTION_TITLE, marginBottom: 0 }}>Graduados del período</h2>
                 <span style={{ fontFamily: DISPLAY, fontSize: 38, lineHeight: 1, color: ORANGE }}>
@@ -608,14 +618,12 @@ export default function ReclutamientoDashboard() {
               <div style={{ ...ACCENT_RULE, marginTop: 10 }} />
 
               <p style={{ fontSize: 12.5, color: GREY, lineHeight: 1.6, marginBottom: 16, maxWidth: 760 }}>
-                Cuenta a todo el que fue promovido a Consultor dentro del rango, sin importar
-                cuándo tomó el Solar Academy. El resto del dashboard sigue la cohorte del Solar;
-                como entre el Solar y la graduación pasan <strong>103 días</strong> de mediana,
-                por esa vía casi nadie aparecería en su propio mes.
-                {k.graduadosSinFecha > 0 && (
-                  <> Aparte, {k.graduadosSinFecha} de la cohorte cuentan como graduados por su rol
-                  pero no tienen fecha de promoción en Zoho, así que no caen en ningún mes.</>
-                )}
+                Graduar es llegar a la <strong>4ta venta</strong>, contando solo las ventas hechas
+                después del Solar. Esta lista incluye a todo recluta cuya 4ta venta cayó dentro del
+                rango, sin importar cuándo tomó el Solar Academy: el resto del dashboard sigue la
+                cohorte del Solar, y por esa vía casi nadie aparecería en su propio mes. La promoción
+                a Consultor en Zoho sale como referencia; suele coincidir con la 4ta venta, pero a
+                veces se registra tarde o nunca.
               </p>
 
               <GraduadosTable data={data.graduados} />

@@ -2,26 +2,32 @@
 
 // Tabla de mentores.
 //
-// NO lleva un "% de asistencia". Medido sobre los citados de 2026, el mentor se
-// asigna DESPUÉS del Solar en 1,217 de 1,328 casos (92%); de los 84 que sí lo
-// tenían asignado antes, solo asistieron 3. O sea que la asignación es
-// consecuencia de haber asistido, no causa, y un "% asist." por mentor se leía
-// como si midiera al mentor cuando en realidad mide el orden de los eventos.
+// NO lleva un "% de asistencia": el mentor se asigna DESPUÉS del Solar en el 92%
+// de los casos de 2026, así que ese % mediría el orden de los eventos, no al
+// mentor.
 //
-// Lo que sí es del mentor son los pasos posteriores a la asignación.
+// Columnas, en el orden del proceso:
 //
-// Las columnas van en el orden real del proceso:
+//   Asignados → Asistieron → Reunión → 1ra venta → Sales Team → Graduados
 //
-//   Asistieron → Asignados → Reunión → 1ra venta → Sales Team → Graduados
+// Asistieron es "de sus asignados, cuántos asistieron": puede ser menor que
+// Asignados porque hay mentores con citados asignados de antemano que no
+// llegaron.
 //
-// Verificado en la data: el mentor se asigna después del Solar (1,217 de 1,328
-// en 2026); la primera venta ocurre antes de la creación en Sales Team (120
-// casos, 35 días antes en promedio, contra 55 después); y la graduación a
-// Consultor es lo último (723 después de Sales Team contra 4 antes).
+// 1ra venta y Graduados (4ta venta) se cuentan SOLO desde el Solar de cada
+// persona. Antes se usaba la primera venta de toda su vida y la promoción en
+// Zoho: en los Solares de sep–nov 2026, 14 de 22 "con venta" eran vendedores que
+// regresaban (primera venta desde 2019) y 6 de 16 "graduados" ya eran Consultor
+// antes de ese Solar — todo eso se le acreditaba al mentor nuevo.
+//
+// La fila "Sin mentor" va al final y no tiene Asignados: antes sumaba ahí a
+// todos los citados sin mentor, y el total de "Asignados" era en realidad el
+// tamaño de la cohorte.
 
 export interface MentorRowView {
   mentor: string
   asignados: number
+  personas: number
   asistieron: number
   reunionMentor: number
   salesTeam: number
@@ -84,20 +90,20 @@ export default function MentorTable({ rows, outcomesDisponibles }: MentorTablePr
         <thead>
           <tr>
             <Th>Mentor</Th>
-            <Th align="right" title="Asistieron al Solar. Es el primer paso: el mentor se asigna después.">Asistieron</Th>
-            <Th align="right" title="Reclutas de este Solar que ya tienen a este mentor asignado">Asignados</Th>
-            <Th align="right" title="Reunión con mentor — el primer paso que sí depende del mentor">Reunión</Th>
-            <Th align="right" title="Hicieron su primera venta. Normalmente ocurre antes de que se les cree en Sales Team.">Con 1ra venta</Th>
+            <Th align="right" title="Reclutas de este Solar que tienen a este mentor asignado">Asignados</Th>
+            <Th align="right" title="De esos, cuántos asistieron al Solar">Asistieron</Th>
+            <Th align="right" title="Tienen fecha de «Reunión con mentor» en Zoho">Reunión</Th>
+            <Th align="right" title="Hicieron al menos una venta DESPUÉS de su Solar">Con 1ra venta</Th>
             <Th align="right" title="Creados en Sales Team, típicamente a raíz de la primera venta">Sales Team</Th>
-            <Th align="right" title="Promovidos de Trainee a Consultor. Es el último paso.">Graduados</Th>
+            <Th align="right" title="Llegaron a 4 ventas después de su Solar">Graduados</Th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={r.mentor} style={{ background: i % 2 ? ZEBRA : '#fff' }}>
-              <Td bold>{r.mentor}</Td>
+              <Td bold muted={r.mentor === 'Sin mentor'}>{r.mentor}</Td>
+              <Td align="right" muted={!r.asignados}>{r.asignados ? r.asignados.toLocaleString('en-US') : '—'}</Td>
               <Td align="right">{r.asistieron.toLocaleString('en-US')}</Td>
-              <Td align="right">{r.asignados.toLocaleString('en-US')}</Td>
               <Td align="right" muted={!r.reunionMentor}>{r.reunionMentor ? r.reunionMentor.toLocaleString('en-US') : '—'}</Td>
               <Td align="right">{dash(r.conVenta)}</Td>
               <Td align="right" muted={!r.salesTeam}>{r.salesTeam ? r.salesTeam.toLocaleString('en-US') : '—'}</Td>
@@ -106,8 +112,8 @@ export default function MentorTable({ rows, outcomesDisponibles }: MentorTablePr
           ))}
           <tr style={{ background: TOTALROW }}>
             <Td bold>Total</Td>
-            <Td align="right" bold>{tot.asistieron.toLocaleString('en-US')}</Td>
             <Td align="right" bold>{tot.asignados.toLocaleString('en-US')}</Td>
+            <Td align="right" bold>{tot.asistieron.toLocaleString('en-US')}</Td>
             <Td align="right" bold>{tot.reunionMentor ? tot.reunionMentor.toLocaleString('en-US') : '—'}</Td>
             <Td align="right" bold>{dash(tot.conVenta)}</Td>
             <Td align="right" bold>{tot.salesTeam ? tot.salesTeam.toLocaleString('en-US') : '—'}</Td>
@@ -118,11 +124,12 @@ export default function MentorTable({ rows, outcomesDisponibles }: MentorTablePr
     </div>
 
     <p style={{ fontSize: 10.5, color: '#8A8A8F', marginTop: 12, lineHeight: 1.5, fontFamily: "'Montserrat', sans-serif" }}>
-      Las columnas siguen el orden real del proceso: primero asisten al Solar, después se les
-      asigna mentor (1,217 de 1,328 casos en 2026), luego la reunión, la primera venta, la
-      creación en Sales Team —que suele venir a raíz de esa venta, 35 días después en promedio— y
-      por último la graduación a Consultor. La fila <strong>Sin mentor</strong> son los citados
-      que nunca llegaron a asignación.
+      Las columnas siguen el orden del proceso: se asigna mentor, asisten al Solar, reunión,
+      primera venta, creación en Sales Team y graduación (4ta venta). Las ventas se cuentan
+      solo desde el Solar de cada persona, así que un vendedor que regresa no le suma al
+      mentor nuevo lo que vendió antes; y quien ya tenía 4+ ventas antes de su Solar (un
+      veterano que regresa) no cuenta ni como 1ra venta ni como graduado. La fila <strong>Sin mentor</strong> son los citados sin
+      mentor asignado; «Asistieron» ahí son los que llegaron al Solar y todavía no tienen mentor.
     </p>
     </>
   )

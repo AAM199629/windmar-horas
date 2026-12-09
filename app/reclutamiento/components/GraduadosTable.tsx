@@ -1,21 +1,22 @@
 'use client'
 
-// Graduados del período, contados por la FECHA DE GRADUACIÓN — no por la
-// cohorte del Solar como el resto del dashboard.
+// Graduados del período = reclutas que llegaron a su 4ta venta (contada desde
+// su Solar) dentro del rango. Se cuenta por la FECHA DE ESA VENTA, no por la
+// cohorte del Solar como el resto del dashboard: llegar a 4 ventas toma meses,
+// así que anclado al Solar casi nadie aparecería en su propio mes.
 //
-// La columna "Solar" es la que justifica que esta tabla exista: casi ninguno
-// graduó el mismo mes en que tomó el Solar. Mediana de 103 días sobre los 43
-// graduados de 2026 con record de reclutamiento, y solo 2 de esos 43 cayeron en
-// el mismo mes. Si esta tabla se anclara al Solar como el funnel, septiembre
-// 2026 mostraría 3 en vez de los 5 que de verdad graduaron.
+// "Promoción Zoho" es consultor_start_date, solo de referencia: la mediana
+// entre la 4ta venta y la promoción es 0 días, pero hay promovidos sin ventas y
+// gente con 4 ventas a la que nunca se le registró la fecha.
 
 export interface GraduadoRowView {
   memberId: string
   nombre: string
   graduacion: string
+  promocionZoho: string | null
   rol: string | null
-  solar: string | null
-  diasDesdeSolar: number | null
+  solar: string
+  diasDesdeSolar: number
   source: string | null
   sede: string | null
   mentor: string | null
@@ -26,8 +27,8 @@ export interface GraduadosView {
   to: string
   rows: GraduadoRowView[]
   diasMedianos: number | null
-  sinRecord: number
   excluidosPorFiltro: number
+  veteranos: number
 }
 
 const ROWLINE = '#EDF0F5'
@@ -80,7 +81,7 @@ export default function GraduadosTable({ data }: { data: GraduadosView }) {
   if (!data.rows.length) {
     return (
       <p style={{ color: GREY, fontSize: 13, lineHeight: 1.6 }}>
-        Nadie graduó entre el {fmt(data.from)} y el {fmt(data.to)}.
+        Nadie llegó a la 4ta venta entre el {fmt(data.from)} y el {fmt(data.to)}.
         {data.excluidosPorFiltro > 0 && (
           <> Hay {data.excluidosPorFiltro} graduado{data.excluidosPorFiltro === 1 ? '' : 's'} en
           el período que los filtros de sede/source dejaron fuera.</>
@@ -96,9 +97,10 @@ export default function GraduadosTable({ data }: { data: GraduadosView }) {
           <thead>
             <tr>
               <Th>Nombre</Th>
-              <Th title="Fecha de promoción a Consultor (consultor_start_date). Es el eje de esta tabla.">Graduación</Th>
-              <Th title="Fecha del Solar Academy al que asistió. Casi nunca cae en el mismo mes que la graduación.">Solar</Th>
-              <Th align="right" title="Tiempo entre el Solar y la promoción a Consultor">Tardó</Th>
+              <Th title="Fecha de su 4ta venta contada desde el Solar. Es el eje de esta tabla.">4ta venta</Th>
+              <Th title="Fecha del Solar Academy desde el que se cuentan sus ventas.">Solar</Th>
+              <Th align="right" title="Tiempo entre el Solar y la 4ta venta">Tardó</Th>
+              <Th title="Promoción a Consultor registrada en Zoho (consultor_start_date). Solo de referencia.">Promoción Zoho</Th>
               <Th>Source</Th>
               <Th>Sede</Th>
               <Th>Mentor</Th>
@@ -109,8 +111,9 @@ export default function GraduadosTable({ data }: { data: GraduadosView }) {
               <tr key={r.memberId} style={{ background: i % 2 ? ZEBRA : '#fff' }}>
                 <Td bold>{r.nombre}</Td>
                 <Td>{fmt(r.graduacion)}</Td>
-                <Td muted={!r.solar}>{fmt(r.solar)}</Td>
-                <Td align="right" muted={r.diasDesdeSolar === null}>{fmtLag(r.diasDesdeSolar)}</Td>
+                <Td>{fmt(r.solar)}</Td>
+                <Td align="right">{fmtLag(r.diasDesdeSolar)}</Td>
+                <Td muted={!r.promocionZoho}>{fmt(r.promocionZoho)}</Td>
                 <Td muted={!r.source}>{r.source ?? '—'}</Td>
                 <Td muted={!r.sede}>{r.sede ?? '—'}</Td>
                 <Td muted={!r.mentor}>{r.mentor ?? '—'}</Td>
@@ -120,18 +123,18 @@ export default function GraduadosTable({ data }: { data: GraduadosView }) {
         </table>
       </div>
 
-      {(data.sinRecord > 0 || data.excluidosPorFiltro > 0) && (
+      {(data.excluidosPorFiltro > 0 || data.veteranos > 0) && (
         <p style={{ marginTop: 12, fontSize: 11.5, color: GREY, lineHeight: 1.6 }}>
-          {data.sinRecord > 0 && (
+          {data.veteranos > 0 && (
             <>
-              {data.sinRecord} de ellos no tiene record en Sales Recruitment, así que salen sin
-              Solar ni source.{' '}
+              No se cuentan {data.veteranos} veterano{data.veteranos === 1 ? '' : 's'} que volvieron
+              a pasar por el Solar: ya tenían 4+ ventas antes, así que se habían graduado antes.{' '}
             </>
           )}
           {data.excluidosPorFiltro > 0 && (
             <>
-              Otros {data.excluidosPorFiltro} graduaron en el período pero no cuadran con los
-              filtros activos de sede o source. Quitá los filtros para ver el total del mes.
+              Otros {data.excluidosPorFiltro} llegaron a la 4ta venta en el período pero no cuadran
+              con los filtros activos.
             </>
           )}
         </p>
