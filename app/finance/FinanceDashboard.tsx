@@ -325,7 +325,7 @@ export default function FinanceDashboard({ initMonth }: { initMonth: string }) {
         </div>
 
         {/* STICKY NAV */}
-        <div data-pdf-ignore="true" style={{ position: 'sticky', top: 16, zIndex: 50, display: 'flex', justifyContent: 'center', marginTop: 22 }}>
+        <div data-pdf-ignore="true" style={{ position: 'sticky', top: 16, zIndex: 30, display: 'flex', justifyContent: 'center', marginTop: 22 }}>
           <div style={{ display: 'flex', gap: 4, padding: 6, borderRadius: 999, background: 'rgba(255,255,255,0.38)', backdropFilter: 'blur(20px) saturate(180%)', WebkitBackdropFilter: 'blur(20px) saturate(180%)', border: '1px solid rgba(255,255,255,0.65)', boxShadow: '0 8px 30px rgba(33,39,78,0.16)', flexWrap: 'wrap', justifyContent: 'center' }}>
             {SEGMENTS.map(s => {
               const on = active === s.id

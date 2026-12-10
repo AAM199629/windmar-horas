@@ -3,7 +3,7 @@ import { requireRole } from '@/lib/api-auth'
 import {
   loadRecruitRows, buildCohorts, cohortUniverse, buildFunnel, buildKpis,
   buildSourceBreakdown, buildBreakdown, buildMentorRoster, getFilterOptions, getMemberOutcomes,
-  sessionsCollapse,
+  getGraduadosEnRango, sessionsCollapse,
   DEFAULT_LOOKBACK_DAYS,
   type RecruitFilters, type SolarAcademyHorarioFilter, type MemberOutcome,
 } from '@/lib/reclutamiento'
@@ -34,9 +34,16 @@ export async function GET(req: NextRequest) {
 
     // La rebanada se pide ya filtrada por la ventana: son ~60,000 records en
     // Redshift y no caben en memoria por request.
-    const [{ rows, source: dataSource, lastDate }, options] = await Promise.all([
+    // Los graduados van por su propio eje de fecha (la graduación, no el
+    // Solar), así que la consulta es independiente de la rebanada de cohorte y
+    // puede correr en paralelo con ella.
+    const [{ rows, source: dataSource, lastDate }, options, graduados] = await Promise.all([
       loadRecruitRows(filters),
       getFilterOptions(),
+      getGraduadosEnRango(filters).catch(err => {
+        console.error('[reclutamiento] graduados por período no disponibles:', (err as Error).message)
+        return null
+      }),
     ])
 
     if (!rows.length) {
@@ -45,6 +52,7 @@ export async function GET(req: NextRequest) {
         options,
         window: null, kpis: null, funnel: [], sources: [], mentores: [],
         breakdown: { source: [], sede: [] },
+        graduados,
         outcomesDisponibles: false,
       })
     }
@@ -79,7 +87,9 @@ export async function GET(req: NextRequest) {
         sede:       buildBreakdown(cohorts, 'sede'),
         formulario: buildBreakdown(cohorts, 'formulario'),
       },
-      mentores: buildMentorRoster(cohorts, outcomes),
+      // Graduados por mentor = los mismos del KPI "Graduados · 4 puntos".
+      mentores: buildMentorRoster(cohorts, outcomes, graduados?.rows ?? []),
+      graduados,
       outcomesDisponibles: outcomes.size > 0,
     })
   } catch (err) {

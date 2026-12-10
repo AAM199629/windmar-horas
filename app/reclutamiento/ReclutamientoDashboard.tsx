@@ -8,6 +8,8 @@ import { getSedeColor } from '@/lib/constants'
 import FunnelBars, { type FunnelStageView } from './components/FunnelBars'
 import MentorTable, { type MentorRowView } from './components/MentorTable'
 import BreakdownTable, { type BreakdownRowView } from './components/BreakdownTable'
+import GraduadosTable, { type GraduadosView } from './components/GraduadosTable'
+import GraduadosModal from './components/GraduadosModal'
 
 // ─── Tokens (mismo bloque que VentasDashboard / FinanceDashboard) ────────────
 const BLUE = '#1D429B', NAVY = '#21274E', ORANGE = '#F89B24'
@@ -58,7 +60,7 @@ interface Kpis {
   tasaCita: number | null; showRate: number | null; noShows: number
   citadosDesdeVentana: number; coberturaVentana: number | null; fastTrack: number
   presentesEnFecha: number; presentesCitadosAqui: number
-  graduados: number; conVenta: number
+  graduados: number; conVenta: number; veteranos: number
   tasaGraduacion: number | null; tasaPrimeraVenta: number | null
   diasMedianosPrimeraVenta: number | null
 }
@@ -79,6 +81,8 @@ interface Summary {
   sources: SourceRowView[]
   breakdown: { source: BreakdownRowView[]; sede: BreakdownRowView[]; formulario: BreakdownRowView[] }
   mentores: MentorRowView[]
+  /** Graduados (4 puntos) por fecha en que llegaron, eje independiente del ancla del Solar. */
+  graduados: GraduadosView | null
   outcomesDisponibles: boolean
   sesionesColapsadas: boolean
 }
@@ -117,6 +121,7 @@ export default function ReclutamientoDashboard() {
   const [filtrosAbiertos, setFiltrosAbiertos] = useState(false)
   const [pieMode, setPieMode] = useState<PieMode>('citados')
   const [dim, setDim] = useState<BreakdownDim>('source')
+  const [verGraduados, setVerGraduados] = useState(false)
 
   const [data, setData] = useState<Summary | null>(null)
   const [loading, setLoading] = useState(true)
@@ -231,7 +236,7 @@ export default function ReclutamientoDashboard() {
       </div>
 
       {/* ── Barra de filtros liquid glass (sticky) ── */}
-      <div style={{ position: 'sticky', top: 16, zIndex: 50, marginBottom: 22 }}>
+      <div style={{ position: 'sticky', top: 16, zIndex: 30, marginBottom: 22 }}>
         <div style={{ ...GLASS, borderRadius: 26, padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
 
           {/* Lo plegable: todo menos la fila de Solares, que es el control
@@ -434,7 +439,33 @@ export default function ReclutamientoDashboard() {
       {!loading && !error && k && data && data.dataSource !== 'none' && (
         <>
           {/* ── KPIs ── */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16, marginBottom: 22 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 22 }}>
+            {/* Graduados del período: los que llegaron a 4 puntos dentro del
+                rango de fechas, sin importar de qué Solar vienen. Es el único
+                KPI que no es de la cohorte — ver getGraduadosEnRango(). */}
+            <div
+              role={data.graduados ? 'button' : undefined}
+              tabIndex={data.graduados ? 0 : undefined}
+              aria-label="Ver detalle de graduados"
+              onClick={() => data.graduados && setVerGraduados(true)}
+              onKeyDown={e => { if (data.graduados && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setVerGraduados(true) } }}
+              className="kpi-clicable"
+              style={{ cursor: data.graduados ? 'pointer' : 'default', borderRadius: 22, position: 'relative' }}
+            >
+              <KpiCard
+                label="Graduados · 4 puntos" color={NAVY} glow={NAVY} animOn={animOn}
+                value={data.graduados?.rows.length ?? 0}
+                sub={data.graduados
+                  ? `llegaron a 4 puntos del ${fmtFecha(data.graduados.from)} al ${fmtFecha(data.graduados.to)}${data.graduados.diasMedianos !== null ? ` · mediana ${data.graduados.diasMedianos} días desde su Solar` : ''}`
+                  : 'no disponible'}
+              />
+              {data.graduados && (
+                <span style={{
+                  position: 'absolute', top: 22, right: 22, fontSize: 11, fontWeight: 700,
+                  color: BLUE, background: '#EEF3FD', borderRadius: 999, padding: '3px 10px',
+                }}>Ver detalle →</span>
+              )}
+            </div>
             <KpiCard
               label="Tasa de cita" color={BLUE} glow={BLUE} animOn={animOn}
               isGauge gaugePct={(k.tasaCita ?? 0) / 100}
@@ -446,17 +477,17 @@ export default function ReclutamientoDashboard() {
               sub={`${k.asistieron.toLocaleString('en-US')} asistieron · ${k.noShows.toLocaleString('en-US')} no-shows${k.fastTrack ? ` · ${k.fastTrack} fast-track` : ''}`}
             />
             <KpiCard
-              label="Tasa de graduación" color={ORANGE} glow={ORANGE} animOn={animOn}
+              label="Graduación de la cohorte" color={ORANGE} glow={ORANGE} animOn={animOn}
               isGauge gaugePct={(k.tasaGraduacion ?? 0) / 100}
               sub={data.outcomesDisponibles
-                ? `${k.graduados.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} promovidos a Consultor`
+                ? `${k.graduados.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} de ESTE Solar ya llegaron a 4 puntos`
                 : 'requiere el link a Sales Team'}
             />
             <KpiCard
               label="Con primera venta" color="#9B6BFF" glow="#9B6BFF" animOn={animOn}
               isGauge gaugePct={(k.tasaPrimeraVenta ?? 0) / 100}
               sub={data.outcomesDisponibles
-                ? `${k.conVenta.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} vendieron · mediana ${k.diasMedianosPrimeraVenta ?? '—'} días`
+                ? `${k.conVenta.toLocaleString('en-US')} de ${k.asistieron.toLocaleString('en-US')} vendieron después del Solar · mediana ${k.diasMedianosPrimeraVenta ?? '—'} días`
                 : 'requiere el link a Sales Team'}
             />
           </div>
@@ -582,6 +613,44 @@ export default function ReclutamientoDashboard() {
                 : undefined}
             />
           </div>
+
+          {/* ── Graduados del período ──
+              Única sección con su propio eje de fecha: cuenta por fecha de
+              graduación, no por la cohorte del Solar. Ver el comentario de
+              getGraduadosEnRango() en lib/reclutamiento.ts. */}
+          {data.graduados && (
+            <div style={{ ...CARD, marginBottom: 22 }}>
+              <p style={EYEBROW}>Por fecha en que llegaron a 4 puntos, no por cohorte</p>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
+                <h2 style={{ ...SECTION_TITLE, marginBottom: 0 }}>Graduados del período</h2>
+                <span style={{ fontFamily: DISPLAY, fontSize: 38, lineHeight: 1, color: ORANGE }}>
+                  {data.graduados.rows.length}
+                </span>
+                <span style={{ fontSize: 12, color: GREY, fontWeight: 600 }}>
+                  {fmtFecha(data.graduados.from)} → {fmtFecha(data.graduados.to)}
+                  {data.graduados.diasMedianos !== null && (
+                    <> · mediana de {data.graduados.diasMedianos} días desde su Solar</>
+                  )}
+                </span>
+              </div>
+              <div style={{ ...ACCENT_RULE, marginTop: 10 }} />
+
+              <p style={{ fontSize: 12.5, color: GREY, lineHeight: 1.6, marginBottom: 16, maxWidth: 760 }}>
+                Graduar es llegar a <strong>4 puntos</strong> de venta, contando solo las ventas hechas
+                después del Solar. Hasta 2026, Water y PPS valen ½ punto y Solar, Roofing y lo demás
+                valen 1; desde 2027, una venta de $10,000 o más vale 1 y una menor vale ½, sin importar
+                el pipeline. Service no cuenta. Esta lista incluye a todo recluta que llegó a 4 puntos
+                dentro del rango, sin importar cuándo tomó el Solar Academy. La promoción a Consultor
+                en Zoho sale como referencia.
+              </p>
+
+              <GraduadosTable data={data.graduados} />
+            </div>
+          )}
+
+          {verGraduados && data.graduados && (
+            <GraduadosModal data={data.graduados} onClose={() => setVerGraduados(false)} />
+          )}
 
           {/* ── Mentores ── */}
           <div style={CARD}>

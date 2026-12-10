@@ -408,19 +408,30 @@ export function buildBreakdown(c: Cohorts, dim: BreakdownDim): BreakdownRow[] {
 
 export interface MentorRow {
   mentor: string
-  /** Trainees con este mentor asignado. Ojo: la asignación es paralela al
-   *  funnel, no posterior — en el export 316 de 453 nunca asistieron. */
+  /** Records de la cohorte con este mentor asignado. En la fila "Sin mentor"
+   *  es 0: ahí no hay asignación que contar, y antes ese renglón sumaba a todo
+   *  el que no tenía mentor (370 de 632 en sep–nov 2026) y el total de la
+   *  columna terminaba siendo el tamaño de la cohorte, no los asignados. */
   asignados: number
+  /** Personas en la fila (asignados o no). Solo se usa para ordenar. */
+  personas: number
   asistieron: number
   reunionMentor: number
   salesTeam: number
+  /** Graduados DEL PERÍODO con este mentor: llegaron a 4 puntos dentro del
+   *  rango de fechas, vengan del Solar que vengan. Es el mismo conteo que el
+   *  KPI "Graduados · 4 puntos", así que el total de la columna cuadra con él.
+   *  Antes era "de la cohorte de estos Solares, cuántos ya graduaron", que para
+   *  un mes reciente da casi 0 (nov 2026: 1 contra 11 del KPI). */
   graduados: number
+  /** Hicieron una venta DESPUÉS de su Solar. */
   conVenta: number
 }
 
 export function buildMentorRoster(
   c: Cohorts,
   outcomes: Map<string, MemberOutcome> = new Map(),
+  graduadosPeriodo: Array<Pick<GraduadoRow, 'mentor'>> = [],
 ): MentorRow[] {
   const asistieronIds = new Set(c.asistieron.map(r => r.recruitmentId))
   const map = new Map<string, MentorRow>()
@@ -428,16 +439,27 @@ export function buildMentorRoster(
   for (const r of cohortUniverse(c)) {
     const key = r.mentor || MENTOR_SIN_ASIGNAR
     let m = map.get(key)
-    if (!m) { m = { mentor: key, asignados: 0, asistieron: 0, reunionMentor: 0, salesTeam: 0, graduados: 0, conVenta: 0 }; map.set(key, m) }
-    m.asignados++
+    if (!m) { m = { mentor: key, asignados: 0, personas: 0, asistieron: 0, reunionMentor: 0, salesTeam: 0, graduados: 0, conVenta: 0 }; map.set(key, m) }
+    m.personas++
+    if (r.mentor) m.asignados++
     if (asistieronIds.has(r.recruitmentId)) m.asistieron++
     if (r.stages.reunionMentor) m.reunionMentor++
     if (r.salesTeamCreatedDate) m.salesTeam++
-    const o = r.salesTeamMatchingId ? outcomes.get(r.salesTeamMatchingId) : undefined
-    if (o?.graduado) m.graduados++
-    if (o?.firstSale) m.conVenta++
+    const { primeraVenta } = outcomeDesdeSolar(r, outcomes)
+    if (primeraVenta) m.conVenta++
   }
-  return [...map.values()].sort((a, b) => b.asignados - a.asignados)
+  // Los graduados del período pueden tener un mentor que no tiene a nadie en
+  // estos Solares: se le abre su fila igual, con lo demás en 0.
+  for (const g of graduadosPeriodo) {
+    const key = g.mentor || MENTOR_SIN_ASIGNAR
+    let m = map.get(key)
+    if (!m) { m = { mentor: key, asignados: 0, personas: 0, asistieron: 0, reunionMentor: 0, salesTeam: 0, graduados: 0, conVenta: 0 }; map.set(key, m) }
+    m.graduados++
+  }
+  // "Sin mentor" al final: no es un mentor, es lo que quedó sin asignar.
+  return [...map.values()].sort((a, b) =>
+    Number(a.mentor === MENTOR_SIN_ASIGNAR) - Number(b.mentor === MENTOR_SIN_ASIGNAR) ||
+    b.asignados - a.asignados || b.asistieron - a.asistieron || b.graduados - a.graduados)
 }
 
 export interface RecruitKpis {
@@ -463,9 +485,17 @@ export interface RecruitKpis {
   presentesEnFecha: number
   /** De los presentes, cuántos estaban citados para este Solar. */
   presentesCitadosAqui: number
+  /** De los que asistieron, cuántos ya llegaron a 4 puntos desde su Solar. */
   graduados: number
+  /** De los que asistieron, cuántos ya vendieron desde su Solar. */
   conVenta: number
-  /** Graduados / Asistieron */
+  /** De los que asistieron, cuántos ya eran vendedores graduados antes de su
+   *  Solar. No cuentan en graduados ni en conVenta. */
+  veteranos: number
+  /** Graduados / Asistieron. Es una tasa de COHORTE: de los que tomaron este
+   *  Solar, cuántos ya llegaron a 4 puntos. Como eso toma meses, un Solar
+   *  reciente va a dar casi 0 — eso no es una caída, es que todavía no pasó el
+   *  tiempo. Para contar graduaciones por mes está getGraduadosEnRango(). */
   tasaGraduacion: number | null
   /**
    * Con venta / Asistieron. El denominador NO son los graduados: un Trainee
@@ -489,18 +519,15 @@ export function buildKpis(c: Cohorts, outcomes: Map<string, MemberOutcome> = new
   const citadosIds  = new Set(c.citados.map(r => r.recruitmentId))
   const citadosDesdeVentana = c.citados.filter(r => llamadosIds.has(r.recruitmentId)).length
 
-  let graduados = 0, conVenta = 0
+  let graduados = 0, conVenta = 0, veteranos = 0
   const lags: number[] = []
   for (const r of c.asistieron) {
-    const o = r.salesTeamMatchingId ? outcomes.get(r.salesTeamMatchingId) : undefined
-    if (o?.graduado) graduados++
-    if (o?.firstSale) {
+    const { base, veterano, primeraVenta, graduacion } = outcomeDesdeSolar(r, outcomes)
+    if (veterano) veteranos++
+    if (graduacion) graduados++
+    if (primeraVenta && base) {
       conVenta++
-      const base = asistioDate(r)
-      if (base) {
-        const d = Math.round((Date.parse(o.firstSale) - Date.parse(base)) / 86_400_000)
-        if (Number.isFinite(d)) lags.push(d)
-      }
+      lags.push(Math.round((Date.parse(primeraVenta) - Date.parse(base)) / 86_400_000))
     }
   }
 
@@ -515,7 +542,7 @@ export function buildKpis(c: Cohorts, outcomes: Map<string, MemberOutcome> = new
     fastTrack: c.fastTrack.length,
     presentesEnFecha: c.presentesEnFecha.length,
     presentesCitadosAqui: c.presentesEnFecha.filter(r => citadosIds.has(r.recruitmentId)).length,
-    graduados, conVenta,
+    graduados, conVenta, veteranos,
     tasaGraduacion:   asistieron ? (graduados / asistieron) * 100 : null,
     tasaPrimeraVenta: asistieron ? (conVenta / asistieron) * 100 : null,
     diasMedianosPrimeraVenta: median(lags),
@@ -580,23 +607,138 @@ export function buildFilterOptions(rows: RecruitRow[]): FilterOptions {
 }
 
 // ─── Resultados en Sales Team (graduación y primera venta) ───────────────────
+//
+// GRADUAR = LLEGAR A 4 PUNTOS (ver la regla abajo). Contando deals, la data lo
+// confirmaba: de los 62 promovidos a Consultor en 2026, la mediana entre su 4ta
+// venta y la promoción en Zoho era 0 días. La fecha de promoción
+// (consultor_start_date) se queda solo como referencia porque es ruidosa: 9 de
+// esos 62 fueron promovidos con 0 ventas, y hay Gerentes sin fecha que antes
+// contaban como "graduados" solo por su rol.
+//
+// LAS VENTAS SE CUENTAN DESDE EL SOLAR DE LA PERSONA. Hay gente que regresa:
+// vendedores de 2019–2023 que vuelven a pasar por el Solar. Medido en los
+// Solares de sep–nov 2026, 14 de los 22 "con venta" tenían su primera venta
+// ANTES de ese Solar (una de 2019), y 6 de los 16 "graduados" ya eran Consultor
+// desde antes. Todo eso se le acreditaba al mentor nuevo.
+//
+// VETERANOS: quien ya tenía 4+ puntos ANTES de su Solar ya se graduó antes, así
+// que no cuenta ni como graduado ni con "1ra venta". El Solar del 18 nov 2026
+// trajo a Gerentes de años (varios son su propio mentor) que, sin esta regla,
+// "graduaban" en 12 días.
+
+// GRADUAR = LLEGAR A 4 PUNTOS, no a 4 deals. Cada venta vale:
+//
+//   cierre < 2027-01-01  → por pipeline: Water Products y PPS (Anker) = 0.5,
+//                          todo lo demás (Solar, Roofing…) = 1
+//   cierre ≥ 2027-01-01  → por monto: ≥ $10,000 = 1, menos (o sin monto) = 0.5,
+//                          sin importar el pipeline
+//
+// El pipeline 'Service' no es una venta (2,968 deals activos en 2026, todos sin
+// monto) y no suma, igual que en lib/comisiones.ts. Medido en los 21 graduados
+// de sep–nov 2026 contando deals: 12 tenían Water/PPS entre sus 4 ventas.
+
+export const PUNTOS_PARA_GRADUAR = 4
+/** Desde esta fecha de cierre los puntos se dan por monto, no por pipeline. */
+export const CORTE_PUNTOS_POR_MONTO = '2027-01-01'
+export const MONTO_PUNTO_COMPLETO = 10_000
+
+/** Misma regla que PUNTOS_SQL, para TS. */
+export function puntosVenta(fecha: string, pipeline: string | null, monto: number | null): number {
+  if (fecha >= CORTE_PUNTOS_POR_MONTO) return (monto ?? 0) >= MONTO_PUNTO_COMPLETO ? 1 : 0.5
+  const p = (pipeline ?? '').toLowerCase()
+  return p.includes('water') || p.includes('pps') || p.includes('anker') ? 0.5 : 1
+}
+
+const PUNTOS_SQL = (d: string, pipeline: string, monto: string) => `
+  CASE
+    WHEN ${d} >= '${CORTE_PUNTOS_POR_MONTO}'
+      THEN CASE WHEN COALESCE(${monto}, 0) >= ${MONTO_PUNTO_COMPLETO} THEN 1.0 ELSE 0.5 END
+    WHEN LOWER(COALESCE(${pipeline}, '')) LIKE '%water%'
+      OR LOWER(COALESCE(${pipeline}, '')) LIKE '%pps%'
+      OR LOWER(COALESCE(${pipeline}, '')) LIKE '%anker%'
+      THEN 0.5
+    ELSE 1.0
+  END`
+
+export interface VentaPuntos {
+  fecha: string
+  puntos: number
+}
 
 export interface MemberOutcome {
   memberId: string
-  /** Graduado = promovido de Trainee a Consultor. */
-  graduado: boolean
-  /** ISO date de la primera venta activa, o null. */
-  firstSale: string | null
+  /** Sus ventas activas (un deal = una venta) con sus puntos, ordenadas por
+   *  fecha. Activa = sin on_hold y stage <> 'Cancelled'; sin pipeline Service. */
+  ventas: VentaPuntos[]
 }
 
+/** La fecha desde la que se le cuentan resultados a un record: su Solar. Si no
+ *  asistió, la reunión con mentor (fast-track). */
+export function solarBase(r: RecruitRow): string | null {
+  return asistioDate(r) ?? r.stages.reunionMentor ?? null
+}
+
+export interface OutcomeDesdeSolar {
+  base: string | null
+  /** Ya tenía PUNTOS_PARA_GRADUAR puntos antes de este Solar. */
+  veterano: boolean
+  primeraVenta: string | null
+  /** Fecha de la venta con la que llegó a 4 puntos desde el Solar, o null. */
+  graduacion: string | null
+}
+
+export function outcomeDesdeSolar(r: RecruitRow, outcomes: Map<string, MemberOutcome>): OutcomeDesdeSolar {
+  const base = solarBase(r)
+  const o = r.salesTeamMatchingId ? outcomes.get(r.salesTeamMatchingId) : undefined
+  if (!base || !o) return { base, veterano: false, primeraVenta: null, graduacion: null }
+  const previas = o.ventas.filter(v => v.fecha < base).reduce((s, v) => s + v.puntos, 0)
+  if (previas >= PUNTOS_PARA_GRADUAR) return { base, veterano: true, primeraVenta: null, graduacion: null }
+  const desde = o.ventas.filter(v => v.fecha >= base)
+  let acum = 0, graduacion: string | null = null
+  for (const v of desde) {
+    acum += v.puntos
+    if (acum >= PUNTOS_PARA_GRADUAR) { graduacion = v.fecha; break }
+  }
+  return { base, veterano: false, primeraVenta: desde[0]?.fecha ?? null, graduacion }
+}
+
+/** Ventas activas por email, deduplicadas por deal, con sus puntos. El filtro
+ *  por email va dentro del CTE para no agrupar todo fact_deals. */
+const VENTAS_CTE = (emailsSql: string) => `
+    ventas AS (
+      SELECT x.em, x.zoho_deal_id, x.d, x.pipeline, x.monto,
+             -- Tipo explícito: sin él Redshift infiere numeric(2,1) y la suma se
+             -- desborda al pasar de 9.5 puntos.
+             CAST(${PUNTOS_SQL('x.d', 'x.pipeline', 'x.monto')} AS DECIMAL(12,1)) AS puntos
+      FROM (
+        SELECT LOWER(ds.sale_rep_email) AS em,
+               fd.zoho_deal_id,
+               MIN(fd.closing_date)     AS d,
+               MAX(dp.pipeline)         AS pipeline,
+               MAX(fd.amount)           AS monto
+        FROM dwh.fact_deals fd
+        JOIN dwh.dim_staff ds
+          ON ds.id_staff = fd.id_staff AND ds.is_current = true
+        JOIN dwh.dim_status_reason dsr
+          ON dsr.id_status_reason = fd.id_status_reason AND dsr.is_current = true
+        LEFT JOIN dwh.dim_profiles dp
+          ON dp.id_profile = fd.id_profile
+        WHERE dsr.on_hold_status IS NULL
+          AND COALESCE(dsr.stage, '') <> 'Cancelled'
+          AND COALESCE(dp.pipeline, '') <> 'Service'
+          AND fd.closing_date IS NOT NULL
+          AND LOWER(ds.sale_rep_email) IN (${emailsSql})
+        GROUP BY 1, 2
+      ) x
+    )`
+
 /**
- * Para los reclutas que ya hicieron matching a Sales Team, trae su graduación y
- * su primera venta.
+ * Para los reclutas que ya hicieron matching a Sales Team, trae las fechas de
+ * todas sus ventas. Qué cuenta como "primera venta" o "graduación" depende del
+ * Solar de cada record, así que se decide en outcomeDesdeSolar(), no aquí.
  *
  * Ojo con el fan-out documentado en lib/redshift.ts: hay emails duplicados en
- * dim_sales_team_member, así que la primera venta se agrega por email en un CTE
- * aparte antes de unirla al miembro, en vez de hacer DISTINCT sobre columnas de
- * deal.
+ * dim_sales_team_member, así que las ventas se deduplican por deal.
  */
 export async function getMemberOutcomes(memberIds: string[]): Promise<Map<string, MemberOutcome>> {
   const out = new Map<string, MemberOutcome>()
@@ -606,30 +748,12 @@ export async function getMemberOutcomes(memberIds: string[]): Promise<Map<string
   const { rows } = await pool.query(
     `
     WITH stm AS (
-      SELECT member_id,
-             LOWER(email) AS em,
-             consultor_start_date,
-             sales_role
+      SELECT member_id, LOWER(email) AS em
       FROM dw_zoho.dim_sales_team_member
       WHERE member_id = ANY($1)
     ),
-    ventas AS (
-      SELECT LOWER(ds.sale_rep_email) AS em,
-             MIN(fd.closing_date)     AS first_sale
-      FROM dwh.fact_deals fd
-      JOIN dwh.dim_staff ds
-        ON ds.id_staff = fd.id_staff AND ds.is_current = true
-      JOIN dwh.dim_status_reason dsr
-        ON dsr.id_status_reason = fd.id_status_reason AND dsr.is_current = true
-      WHERE dsr.on_hold_status IS NULL
-        AND COALESCE(dsr.stage, '') <> 'Cancelled'
-        AND ds.sale_rep_email IS NOT NULL
-      GROUP BY 1
-    )
-    SELECT stm.member_id,
-           stm.consultor_start_date,
-           stm.sales_role,
-           v.first_sale
+    ${VENTAS_CTE('SELECT em FROM stm')}
+    SELECT stm.member_id, v.d, v.puntos
     FROM stm
     LEFT JOIN ventas v ON v.em = stm.em
     `,
@@ -637,12 +761,12 @@ export async function getMemberOutcomes(memberIds: string[]): Promise<Map<string
   )
 
   for (const r of rows) {
-    out.set(String(r.member_id), {
-      memberId: String(r.member_id),
-      graduado: Boolean(r.consultor_start_date) || (Boolean(r.sales_role) && r.sales_role !== 'Trainee'),
-      firstSale: r.first_sale ? toIso(r.first_sale) : null,
-    })
+    const id = String(r.member_id)
+    let o = out.get(id)
+    if (!o) { o = { memberId: id, ventas: [] }; out.set(id, o) }
+    if (r.d) o.ventas.push({ fecha: toIso(r.d), puntos: Number(r.puntos) })
   }
+  for (const o of out.values()) o.ventas.sort((a, b) => a.fecha.localeCompare(b.fecha))
   return out
 }
 
@@ -769,6 +893,273 @@ export async function loadRecruitRows(f: RecruitFilters = {}): Promise<RecruitDa
   const { rows } = await pool.query(`${SELECT_ROW}\n  ${where}`, params)
   const mapped = rows.map(mapRow)
   return { rows: mapped, source: 'redshift', lastDate: maxDate(mapped) }
+}
+
+// ─── Graduados por fecha en que llegaron a 4 puntos ──────────────────────────
+//
+// Eje de fecha independiente del ancla del Solar, a propósito.
+//
+// El resto del dashboard sigue una cohorte: se fija una fecha de Solar y todo
+// se mide sobre la gente que pasó por ahí. Para graduaciones eso esconde casi
+// todo, porque llegar a 4 puntos toma meses. Aquí se cuenta a todo recluta
+// que llegó a 4 puntos (contados desde su Solar) dentro del rango, sin importar cuándo
+// tomó el Solar.
+//
+// Solo cuenta gente con record de reclutamiento: es un KPI de Solar Academy,
+// no de toda la fuerza de ventas. Si alguien pasó por más de un Solar se toma
+// el más reciente que sea anterior al fin del rango.
+
+export interface GraduadoRow {
+  memberId: string
+  nombre: string
+  /** ISO date de la venta con la que llegó a 4 puntos desde el Solar. Es el
+   *  eje de la tabla. (Nombre heredado de cuando se contaban 4 ventas.) */
+  graduacion: string
+  /** Promoción a Consultor en Zoho, solo de referencia. */
+  promocionZoho: string | null
+  rol: string | null
+  solar: string
+  diasDesdeSolar: number
+  source: string | null
+  sede: string | null
+  mentor: string | null
+  /** Las ventas (desde el Solar) con las que llegó a 4 puntos, en orden. Son
+   *  4 si todas valen 1, hasta 8 si todas valen 0.5. */
+  ventas: VentaDetalle[]
+}
+
+export interface VentaDetalle {
+  /** Qué número de venta fue desde el Solar (1, 2, 3…). */
+  n: number
+  fecha: string
+  dealId: string
+  pipeline: string | null
+  /** 1 o 0.5 según la regla de puntos. */
+  puntos: number
+  /** Puntos acumulados desde el Solar incluyendo esta venta. */
+  acumulado: number
+  stage: string | null
+  monto: number | null
+  kw: number | null
+  baterias: number | null
+  linkCrm: string | null
+}
+
+export interface GraduadosPeriodo {
+  from: string
+  to: string
+  rows: GraduadoRow[]
+  /** Mediana de días Solar → 4 puntos. */
+  diasMedianos: number | null
+  /** Cuántos quedaron fuera por los filtros de atributo. */
+  excluidosPorFiltro: number
+  /** Llegaron a 4 puntos desde su Solar en el rango, pero ya tenían 4+ antes:
+   *  vendedores que regresan, no graduaciones nuevas. */
+  veteranos: number
+  /** El detalle de esos veteranos (sin filtros de atributo). No entran en
+   *  `rows`; el reporte de comisiones decide caso a caso si cuentan. */
+  veteranoRows: VeteranoRow[]
+}
+
+export interface VeteranoRow extends GraduadoRow {
+  /** PUNTOS que ya tenía antes de su Solar. (Nombre heredado de cuando se
+   *  contaban ventas; lo usa lib/comisiones.ts.) */
+  ventasPrevias: number
+}
+
+/** Hoy en ISO, en UTC — mismo criterio que toIso() para fechas de calendario. */
+function todayIso(): string {
+  const d = new Date()
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
+}
+
+function monthsAgoIso(n: number): string {
+  const d = new Date()
+  d.setUTCMonth(d.getUTCMonth() - n)
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
+}
+
+/** El rango de graduación: el del Solar si hay ancla, si no la misma ventana
+ *  por defecto que usa loadRecruitRows. */
+export function resolveGradRange(f: RecruitFilters): { from: string; to: string } {
+  if (f.solarFrom || f.solarTo) {
+    return { from: f.solarFrom ?? '1900-01-01', to: f.solarTo ?? f.solarFrom ?? todayIso() }
+  }
+  return { from: monthsAgoIso(NO_ANCHOR_MONTHS), to: todayIso() }
+}
+
+/** Igual que solarBase(): asistencia, o la reunión con mentor si fue fast-track. */
+const SOLAR_BASE_SQL = `COALESCE(${ASISTIO_SQL}, t.reunion_con_mentor)`
+
+export async function getGraduadosEnRango(f: RecruitFilters = {}): Promise<GraduadosPeriodo> {
+  const { from, to } = resolveGradRange(f)
+  const vacio: GraduadosPeriodo = { from, to, rows: [], diasMedianos: null, excluidosPorFiltro: 0, veteranos: 0, veteranoRows: [] }
+  if (!(await recruitTableExists())) return vacio
+
+  const base = SOLAR_BASE_SQL
+  const pool = getRedshiftPool()
+  const { rows } = await pool.query(
+    `
+    WITH rec AS (
+      SELECT st.sales_team_matching_id AS mid,
+             ${base}                   AS solar,
+             src.source,
+             src.form_id,
+             g.presencial_o_virtual,
+             mentor.full_name          AS mentor_nombre,
+             ROW_NUMBER() OVER (PARTITION BY st.sales_team_matching_id ORDER BY ${base} DESC) AS rk
+      FROM ${SR}.fact_sales_recruitment f
+      JOIN ${SR}.dim_recruit_timeline   t   ON t.id_recruit_timeline   = f.id_recruit_timeline
+      JOIN ${SR}.dim_recruit_staff      st  ON st.id_recruit_staff     = f.id_recruit_staff
+      LEFT JOIN ${SR}.dim_recruit_source    src ON src.id_recruit_source    = f.id_recruit_source
+      LEFT JOIN ${SR}.dim_recruit_geography g   ON g.id_recruit_geography   = f.id_recruit_geography
+      LEFT JOIN dw_zoho.dim_sales_team_member mentor ON mentor.member_id = st.mentor_asignado_id
+      WHERE st.sales_team_matching_id IS NOT NULL
+        AND ${base} <= $2
+    ),
+    r1 AS (
+      SELECT rec.*, m.full_name, m.sales_role, m.consultor_start_date, LOWER(m.email) AS em
+      FROM rec
+      JOIN dw_zoho.dim_sales_team_member m ON m.member_id = rec.mid
+      WHERE rec.rk = 1
+    ),
+    ${VENTAS_CTE('SELECT em FROM r1')},
+    previas AS (
+      SELECT r1.mid, SUM(v.puntos) AS n
+      FROM r1
+      JOIN ventas v ON v.em = r1.em AND v.d < r1.solar
+      GROUP BY 1
+    ),
+    n AS (
+      SELECT r1.mid, v.d, v.zoho_deal_id, v.pipeline, v.puntos,
+             ROW_NUMBER() OVER (PARTITION BY r1.mid ORDER BY v.d, v.zoho_deal_id) AS rn,
+             SUM(v.puntos) OVER (PARTITION BY r1.mid ORDER BY v.d, v.zoho_deal_id
+                                 ROWS UNBOUNDED PRECEDING) AS acum
+      FROM r1
+      JOIN ventas v ON v.em = r1.em AND v.d >= r1.solar
+    ),
+    -- La venta que cruza los 4 puntos: con ella llega, sin ella no.
+    grad AS (
+      SELECT mid FROM n
+      WHERE acum >= ${PUNTOS_PARA_GRADUAR} AND acum - puntos < ${PUNTOS_PARA_GRADUAR}
+        AND d BETWEEN $1 AND $2
+    ),
+    -- Detalle de las ventas con las que graduó. fact_deals puede traer más de
+    -- una fila por deal, así que se colapsa por zoho_deal_id.
+    det AS (
+      SELECT fd.zoho_deal_id,
+             MAX(fd.amount)          AS monto,
+             MAX(fd.system_size_kw1) AS kw,
+             MAX(fd.battery_qty)     AS baterias,
+             MAX(fd.link_crm)        AS link_crm,
+             MAX(dsr.stage)          AS stage
+      FROM dwh.fact_deals fd
+      JOIN dwh.dim_status_reason dsr
+        ON dsr.id_status_reason = fd.id_status_reason AND dsr.is_current = true
+      WHERE fd.zoho_deal_id IN (
+        SELECT n.zoho_deal_id FROM n JOIN grad ON grad.mid = n.mid
+        WHERE n.acum - n.puntos < ${PUNTOS_PARA_GRADUAR})
+      GROUP BY 1
+    )
+    SELECT r1.mid AS member_id, r1.full_name, r1.sales_role,
+           LEFT(r1.consultor_start_date, 10) AS promocion,
+           r1.solar, r1.source, r1.form_id, r1.presencial_o_virtual, r1.mentor_nombre,
+           COALESCE(p.n, 0) AS previas,
+           n.rn, n.d, n.zoho_deal_id, n.pipeline, n.puntos, n.acum,
+           det.monto, det.kw, det.baterias, det.link_crm, det.stage
+    FROM n
+    JOIN grad ON grad.mid = n.mid
+    JOIN r1   ON r1.mid   = n.mid
+    LEFT JOIN previas p ON p.mid = n.mid
+    LEFT JOIN det ON det.zoho_deal_id = n.zoho_deal_id
+    WHERE n.acum - n.puntos < ${PUNTOS_PARA_GRADUAR}
+    ORDER BY n.mid, n.rn
+    `,
+    [from, to],
+  )
+
+  // Una fila por venta hasta la que cruza los 4 puntos: se agrupan por persona.
+  const porMiembro = new Map<string, Record<string, unknown>[]>()
+  for (const r of rows as Record<string, unknown>[]) {
+    const k = String(r.member_id)
+    const arr = porMiembro.get(k) ?? []
+    arr.push(r)
+    porMiembro.set(k, arr)
+  }
+  const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v))
+  const personas = [...porMiembro.values()].map(vs => {
+    vs.sort((a, b) => Number(a.rn) - Number(b.rn))
+    const ventas: VentaDetalle[] = vs.map(v => ({
+      n: Number(v.rn),
+      fecha: toIso(v.d),
+      dealId: String(v.zoho_deal_id ?? ''),
+      pipeline: (v.pipeline as string) || null,
+      puntos: Number(v.puntos),
+      acumulado: Number(v.acum),
+      stage: (v.stage as string) || null,
+      monto: num(v.monto),
+      // system_size_kw1 viene en watts pese al nombre (3280 = 3.28 kW).
+      kw: num(v.kw) !== null ? Number(v.kw) / 1000 : null,
+      baterias: num(v.baterias),
+      linkCrm: (v.link_crm as string) || null,
+    }))
+    const ultima: Record<string, unknown> = { ...vs[vs.length - 1], graduacion: vs[vs.length - 1].d }
+    return Object.assign(ultima, { ventas })
+  })
+
+  const esVeterano = (r: Record<string, unknown>) => Number(r.previas) >= PUNTOS_PARA_GRADUAR
+  const veteranosRaw = personas.filter(esVeterano)
+  const nuevos = personas.filter(r => !esVeterano(r))
+
+  const toRow = (r: (typeof personas)[number]): GraduadoRow & { horario: SolarAcademyHorario; formulario: string } => {
+    const { sede, horario } = parseSolarAcademySede((r.presencial_o_virtual as string) ?? null)
+    const solar = toIso(r.solar)
+    const graduacion = toIso(r.graduacion)
+    return {
+      memberId: String(r.member_id),
+      nombre: (r.full_name as string) || '—',
+      graduacion,
+      promocionZoho: r.promocion ? String(r.promocion) : null,
+      rol: (r.sales_role as string) || null,
+      solar,
+      diasDesdeSolar: Math.round((Date.parse(graduacion) - Date.parse(solar)) / 86_400_000),
+      source: r.source ? String(r.source).trim() || null : null,
+      sede: r.presencial_o_virtual ? sede : null,
+      mentor: ((r.mentor_nombre as string) ?? '').trim() || null,
+      ventas: r.ventas,
+      horario,
+      formulario: formLabel((r.form_id as string) ?? null),
+    }
+  }
+
+  const todos = nuevos.map(toRow)
+  const veteranoRows: VeteranoRow[] = veteranosRaw
+    .map(r => {
+      const { horario, formulario, ...rest } = toRow(r); void horario; void formulario
+      return { ...rest, ventasPrevias: Number(r.previas) }
+    })
+    .sort((a, b) => a.graduacion.localeCompare(b.graduacion) || a.nombre.localeCompare(b.nombre, 'es'))
+
+  // Mismos filtros de atributo que el resto del dashboard. Antes solo se
+  // aplicaban sede y source; horario y formulario se ignoraban en silencio.
+  const filtradas = todos.filter(r => {
+    if (f.sede       && r.sede       !== f.sede)       return false
+    if (f.horario    && r.horario    !== f.horario)    return false
+    if (f.source     && (r.source ?? SOURCE_VACIO) !== f.source) return false
+    if (f.formulario && r.formulario !== f.formulario) return false
+    return true
+  })
+
+  return {
+    from, to,
+    rows: filtradas
+      .map(r => { const { horario, formulario, ...rest } = r; void horario; void formulario; return rest })
+      .sort((a, b) => a.graduacion.localeCompare(b.graduacion) || a.nombre.localeCompare(b.nombre, 'es')),
+    diasMedianos: median(filtradas.map(r => r.diasDesdeSolar)),
+    excluidosPorFiltro: todos.length - filtradas.length,
+    veteranos: veteranoRows.length,
+    veteranoRows,
+  }
 }
 
 /** Opciones de los filtros, sobre el universo completo y en una sola query. */
