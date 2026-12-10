@@ -1,8 +1,8 @@
 'use client'
 
-// Detalle del KPI "Graduados · 4ta venta": quién graduó en el rango, con qué
-// mentor, de qué Solar venía y las 4 ventas (contadas desde ese Solar) con las
-// que llegó. Se abre al hacer clic en la tarjeta.
+// Detalle del KPI "Graduados · 4 puntos": quién graduó en el rango, con qué
+// mentor, de qué Solar venía y las ventas (contadas desde ese Solar) con las
+// que llegó a 4 puntos, con lo que vale cada una. Se abre al hacer clic en la tarjeta.
 
 import { useEffect, useState } from 'react'
 import type { GraduadosView, GraduadoRowView } from './GraduadosTable'
@@ -28,6 +28,13 @@ function fmtLag(d: number): string {
   if (d < 45) return `${d} días`
   const meses = Math.round(d / 30.4)
   return meses < 24 ? `${meses} mes${meses === 1 ? '' : 'es'}` : `${(d / 365).toFixed(1)} años`
+}
+
+/** 0.5 → "½", 1.5 → "1½", 4 → "4". */
+function fmtPts(n: number): string {
+  const ent = Math.floor(n)
+  const medio = n - ent >= 0.5
+  return medio ? (ent ? `${ent}½` : '½') : String(ent)
 }
 
 const money = (n: number | null) =>
@@ -68,7 +75,7 @@ export default function GraduadosModal({ data, onClose }: { data: GraduadosView;
         <div style={{ padding: '20px 24px 14px', borderBottom: `1px solid ${BORDER}`, display: 'flex', gap: 16, alignItems: 'flex-start' }}>
           <div style={{ flex: 1 }}>
             <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: BLUE, margin: 0 }}>
-              Graduados · 4ta venta
+              Graduados · 4 puntos
             </p>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginTop: 4, flexWrap: 'wrap' }}>
               <span style={{ fontFamily: DISPLAY, fontSize: 40, lineHeight: 1, color: NAVY }}>{rows.length}</span>
@@ -100,7 +107,7 @@ export default function GraduadosModal({ data, onClose }: { data: GraduadosView;
         {/* Lista */}
         <div style={{ overflowY: 'auto', padding: '8px 24px 20px' }}>
           {!rows.length && (
-            <p style={{ color: GREY, fontSize: 13, padding: '24px 0' }}>Nadie llegó a la 4ta venta en este rango.</p>
+            <p style={{ color: GREY, fontSize: 13, padding: '24px 0' }}>Nadie llegó a 4 puntos en este rango.</p>
           )}
           {rows.map(r => (
             <Persona key={r.memberId} r={r} open={abierto === r.memberId}
@@ -108,8 +115,10 @@ export default function GraduadosModal({ data, onClose }: { data: GraduadosView;
           ))}
           <p style={{ fontSize: 11, color: GREY, lineHeight: 1.6, marginTop: 14 }}>
             Las ventas se cuentan desde el Solar de cada persona; solo cuentan ventas activas (sin
-            on hold ni canceladas). La promoción en Zoho sale como referencia.
-            {data.veteranos > 0 && <> No se incluyen {data.veteranos} veterano{data.veteranos === 1 ? '' : 's'} que ya tenían 4+ ventas antes de su Solar.</>}
+            on hold ni canceladas) y Service no cuenta. Hasta 2026, Water y PPS valen ½ punto y lo
+            demás 1; desde 2027, $10,000 o más vale 1 y menos vale ½. La promoción en Zoho sale como
+            referencia.
+            {data.veteranos > 0 && <> No se incluyen {data.veteranos} veterano{data.veteranos === 1 ? '' : 's'} que ya tenían 4+ puntos antes de su Solar.</>}
           </p>
         </div>
       </div>
@@ -142,7 +151,7 @@ function Persona({ r, open, onToggle }: { r: GraduadoRowView; open: boolean; onT
           <span style={{ fontSize: 12.5, color: NAVY, fontWeight: 600 }}>{fmt(r.solar)}</span>
         </span>
         <span>
-          <span style={{ display: 'block', fontSize: 10, fontWeight: 800, letterSpacing: '.1em', color: GREY, textTransform: 'uppercase' }}>4ta venta</span>
+          <span style={{ display: 'block', fontSize: 10, fontWeight: 800, letterSpacing: '.1em', color: GREY, textTransform: 'uppercase' }}>Llegó a 4 pts</span>
           <span style={{ fontSize: 12.5, color: ORANGE, fontWeight: 700 }}>{fmt(r.graduacion)}</span>
           <span style={{ fontSize: 11, color: GREY }}> · {fmtLag(r.diasDesdeSolar)}</span>
         </span>
@@ -154,9 +163,9 @@ function Persona({ r, open, onToggle }: { r: GraduadoRowView; open: boolean; onT
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
             <thead>
               <tr style={{ background: '#F4F6FC' }}>
-                {['#', 'Fecha', 'Stage', 'Sistema', 'Baterías', 'Monto', ''].map((h, i) => (
+                {['#', 'Fecha', 'Pipeline', 'Pts', 'Acum.', 'Stage', 'Sistema', 'Monto', ''].map((h, i) => (
                   <th key={i} style={{
-                    textAlign: i >= 3 && i <= 5 ? 'right' : 'left', padding: '7px 10px', fontSize: 10,
+                    textAlign: (i >= 3 && i <= 4) || (i >= 6 && i <= 7) ? 'right' : 'left', padding: '7px 10px', fontSize: 10,
                     fontWeight: 800, letterSpacing: '.1em', textTransform: 'uppercase', color: '#3A4156',
                   }}>{h}</th>
                 ))}
@@ -165,11 +174,13 @@ function Persona({ r, open, onToggle }: { r: GraduadoRowView; open: boolean; onT
             <tbody>
               {r.ventas.map(v => (
                 <tr key={v.dealId || v.n} style={{ borderBottom: `1px solid ${ROWLINE}` }}>
-                  <td style={{ padding: '7px 10px', fontWeight: 700, color: v.n === 4 ? ORANGE : NAVY }}>{v.n}</td>
+                  <td style={{ padding: '7px 10px', fontWeight: 700, color: NAVY }}>{v.n}</td>
                   <td style={{ padding: '7px 10px', color: NAVY }}>{fmt(v.fecha)}</td>
+                  <td style={{ padding: '7px 10px', color: NAVY }}>{v.pipeline ?? '—'}</td>
+                  <td style={{ padding: '7px 10px', color: v.puntos < 1 ? GREY : NAVY, textAlign: 'right', fontWeight: 700 }}>{fmtPts(v.puntos)}</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 700, color: v.acumulado >= 4 ? ORANGE : NAVY }}>{fmtPts(v.acumulado)}</td>
                   <td style={{ padding: '7px 10px', color: NAVY }}>{v.stage ?? '—'}</td>
                   <td style={{ padding: '7px 10px', color: NAVY, textAlign: 'right' }}>{v.kw !== null ? `${v.kw.toLocaleString('en-US', { maximumFractionDigits: 2 })} kW` : '—'}</td>
-                  <td style={{ padding: '7px 10px', color: NAVY, textAlign: 'right' }}>{v.baterias ?? '—'}</td>
                   <td style={{ padding: '7px 10px', color: NAVY, textAlign: 'right' }}>{money(v.monto)}</td>
                   <td style={{ padding: '7px 10px', textAlign: 'right' }}>
                     {v.linkCrm

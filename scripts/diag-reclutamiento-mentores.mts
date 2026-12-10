@@ -31,7 +31,7 @@ let malas = 0
 for (const r of uni) { const o = outcomeDesdeSolar(r, out); if (o.primeraVenta && o.base && o.primeraVenta < o.base) malas++ }
 console.log({ ventasAntesDelSolar: malas })
 
-h('Graduados · 4ta venta en el rango')
+h('Graduados · 4 puntos en el rango')
 const g = await getGraduadosEnRango(f)
 console.log({ n: g.rows.length, mediana: g.diasMedianos, excluidos: g.excluidosPorFiltro, veteranos: g.veteranos })
 console.log('Primer graduado, ventas:', g.rows[0]?.ventas)

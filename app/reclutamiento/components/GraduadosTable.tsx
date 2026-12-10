@@ -1,8 +1,8 @@
 'use client'
 
-// Graduados del período = reclutas que llegaron a su 4ta venta (contada desde
+// Graduados del período = reclutas que llegaron a 4 puntos de venta (contados desde
 // su Solar) dentro del rango. Se cuenta por la FECHA DE ESA VENTA, no por la
-// cohorte del Solar como el resto del dashboard: llegar a 4 ventas toma meses,
+// cohorte del Solar como el resto del dashboard: llegar a 4 puntos toma meses,
 // así que anclado al Solar casi nadie aparecería en su propio mes.
 //
 // "Promoción Zoho" es consultor_start_date, solo de referencia: la mediana
@@ -22,6 +22,7 @@ export interface GraduadoRowView {
   mentor: string | null
   ventas: Array<{
     n: number; fecha: string; dealId: string; stage: string | null
+    pipeline: string | null; puntos: number; acumulado: number
     monto: number | null; kw: number | null; baterias: number | null; linkCrm: string | null
   }>
 }
@@ -85,7 +86,7 @@ export default function GraduadosTable({ data }: { data: GraduadosView }) {
   if (!data.rows.length) {
     return (
       <p style={{ color: GREY, fontSize: 13, lineHeight: 1.6 }}>
-        Nadie llegó a la 4ta venta entre el {fmt(data.from)} y el {fmt(data.to)}.
+        Nadie llegó a 4 puntos entre el {fmt(data.from)} y el {fmt(data.to)}.
         {data.excluidosPorFiltro > 0 && (
           <> Hay {data.excluidosPorFiltro} graduado{data.excluidosPorFiltro === 1 ? '' : 's'} en
           el período que los filtros de sede/source dejaron fuera.</>
@@ -101,9 +102,9 @@ export default function GraduadosTable({ data }: { data: GraduadosView }) {
           <thead>
             <tr>
               <Th>Nombre</Th>
-              <Th title="Fecha de su 4ta venta contada desde el Solar. Es el eje de esta tabla.">4ta venta</Th>
+              <Th title="Fecha de la venta con la que llegó a 4 puntos desde el Solar. Es el eje de esta tabla.">Llegó a 4 pts</Th>
               <Th title="Fecha del Solar Academy desde el que se cuentan sus ventas.">Solar</Th>
-              <Th align="right" title="Tiempo entre el Solar y la 4ta venta">Tardó</Th>
+              <Th align="right" title="Tiempo entre el Solar y los 4 puntos">Tardó</Th>
               <Th title="Promoción a Consultor registrada en Zoho (consultor_start_date). Solo de referencia.">Promoción Zoho</Th>
               <Th>Source</Th>
               <Th>Sede</Th>
@@ -132,12 +133,12 @@ export default function GraduadosTable({ data }: { data: GraduadosView }) {
           {data.veteranos > 0 && (
             <>
               No se cuentan {data.veteranos} veterano{data.veteranos === 1 ? '' : 's'} que volvieron
-              a pasar por el Solar: ya tenían 4+ ventas antes, así que se habían graduado antes.{' '}
+              a pasar por el Solar: ya tenían 4+ puntos antes, así que se habían graduado antes.{' '}
             </>
           )}
           {data.excluidosPorFiltro > 0 && (
             <>
-              Otros {data.excluidosPorFiltro} llegaron a la 4ta venta en el período pero no cuadran
+              Otros {data.excluidosPorFiltro} llegaron a 4 puntos en el período pero no cuadran
               con los filtros activos.
             </>
           )}

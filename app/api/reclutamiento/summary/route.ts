@@ -87,7 +87,7 @@ export async function GET(req: NextRequest) {
         sede:       buildBreakdown(cohorts, 'sede'),
         formulario: buildBreakdown(cohorts, 'formulario'),
       },
-      // Graduados por mentor = los mismos del KPI "Graduados · 4ta venta".
+      // Graduados por mentor = los mismos del KPI "Graduados · 4 puntos".
       mentores: buildMentorRoster(cohorts, outcomes, graduados?.rows ?? []),
       graduados,
       outcomesDisponibles: outcomes.size > 0,

@@ -8,7 +8,7 @@
 //  2. Canales full commission — ventas de Booth Malls, Home Depot, Cambaceo y
 //     Booth Independiente hechas por alguien que en ESA fecha no era asalariado.
 //     Con (1) forman una partición: ninguna venta cae en los dos.
-//  3. Graduados — 4ta venta desde el Solar con fecha en el mes (reclutamiento).
+//  3. Graduados — llegaron a 4 puntos desde el Solar en el mes (reclutamiento).
 //
 // Venta = deal activo (sin on_hold_status y stage <> 'Cancelled'), de cualquier
 // producto excepto el pipeline 'Service' (son servicios, no ventas).
@@ -376,7 +376,7 @@ export interface ReporteGraduados {
 }
 
 /**
- * Un veterano (4+ ventas antes del Solar) que volvió como trainee cuenta como
+ * Un veterano (4+ puntos antes del Solar) que volvió como trainee cuenta como
  * graduado solo si Zoho lo re-promovió: Consultor Start Date posterior al Solar.
  */
 export function buildReporteGraduados(rows: GraduadoRow[], veteranos: VeteranoRow[]): ReporteGraduados {

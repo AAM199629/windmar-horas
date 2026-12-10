@@ -141,7 +141,7 @@ export default function ComisionesClient({ initMes }: { initMes: string }) {
           title="Graduados"
           big={g?.cuentan ?? null}
           sub={g ? `${g.veteranosQueCuentan} veteranos re-promovidos incluidos · ${g.noCuentan} veteranos no cuentan` : null}
-          desc="Vendedores que hicieron su 4ta venta desde el Solar Academy en el mes."
+          desc="Vendedores que llegaron a 4 puntos de venta desde el Solar Academy en el mes."
           url={href(mes, 'graduados')}
           loading={loading}
         />

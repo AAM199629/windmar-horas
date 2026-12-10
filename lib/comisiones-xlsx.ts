@@ -209,17 +209,18 @@ function sheetGraduados(wb: ExcelJS.Workbook, rango: MesRango, rep: ReporteGradu
     { header: 'MENTOR',               width: 30 },
     { header: 'SEDE',                 width: 18 },
     { header: 'FECHA SOLAR',          width: 13, align: 'center' },
-    { header: 'FECHA GRADUACIÓN (4TA VENTA)', width: 16, align: 'center' },
+    { header: 'FECHA GRADUACIÓN (4 PUNTOS)', width: 16, align: 'center' },
     { header: 'DÍAS DESDE SOLAR',     width: 11, align: 'center' },
     { header: 'CONSULTOR START DATE', width: 14, align: 'center' },
-    { header: 'VETERANO',             width: 10, align: 'center' },
-    { header: 'DEAL 4TA VENTA',       width: 30 },
+    { header: 'VETERANO (PTS PREVIOS)', width: 12, align: 'center' },
+    { header: 'DEAL QUE LLEGÓ A 4 PTS', width: 30 },
     { header: 'ZOHO',                 width: 15, align: 'center' },
   ])
   s.title(`GRADUADOS — ${rango.label.toUpperCase()}`)
   s.note(
-    'Graduado = hizo su 4ta venta activa contando desde su Solar Academy, y esa 4ta venta cerró en el mes. ' +
-    'Veterano = ya tenía 4+ ventas antes del Solar (volvió como trainee): cuenta solo si su Consultor Start Date ' +
+    'Graduado = llegó a 4 puntos de venta contando desde su Solar Academy, y la venta con la que llegó cerró en el mes. ' +
+    'Puntos: hasta 2026, Water y PPS = 0.5 y lo demás = 1; desde 2027, venta de $10,000 o más = 1 y menor = 0.5. Service no cuenta. ' +
+    'Veterano = ya tenía 4+ puntos antes del Solar (volvió como trainee): cuenta solo si su Consultor Start Date ' +
     'es posterior a su Solar. Los que no cumplen se listan al final para revisión.',
   )
   s.blank()
