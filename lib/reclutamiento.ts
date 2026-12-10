@@ -901,6 +901,14 @@ export interface GraduadosPeriodo {
   /** Llegaron a 4 ventas desde su Solar en el rango, pero ya tenían 4+ antes:
    *  vendedores que regresan, no graduaciones nuevas. */
   veteranos: number
+  /** El detalle de esos veteranos (sin filtros de atributo). No entran en
+   *  `rows`; el reporte de comisiones decide caso a caso si cuentan. */
+  veteranoRows: VeteranoRow[]
+}
+
+export interface VeteranoRow extends GraduadoRow {
+  /** Ventas activas que ya tenía antes de su Solar. */
+  ventasPrevias: number
 }
 
 /** Hoy en ISO, en UTC — mismo criterio que toIso() para fechas de calendario. */
@@ -929,7 +937,7 @@ const SOLAR_BASE_SQL = `COALESCE(${ASISTIO_SQL}, t.reunion_con_mentor)`
 
 export async function getGraduadosEnRango(f: RecruitFilters = {}): Promise<GraduadosPeriodo> {
   const { from, to } = resolveGradRange(f)
-  const vacio: GraduadosPeriodo = { from, to, rows: [], diasMedianos: null, excluidosPorFiltro: 0, veteranos: 0 }
+  const vacio: GraduadosPeriodo = { from, to, rows: [], diasMedianos: null, excluidosPorFiltro: 0, veteranos: 0, veteranoRows: [] }
   if (!(await recruitTableExists())) return vacio
 
   const base = SOLAR_BASE_SQL
@@ -1036,10 +1044,11 @@ export async function getGraduadosEnRango(f: RecruitFilters = {}): Promise<Gradu
     return Object.assign(ultima, { ventas })
   })
 
-  const veteranos = personas.filter(r => Number(r.previas) >= VENTAS_PARA_GRADUAR).length
-  const nuevos = personas.filter(r => Number(r.previas) < VENTAS_PARA_GRADUAR)
+  const esVeterano = (r: Record<string, unknown>) => Number(r.previas) >= VENTAS_PARA_GRADUAR
+  const veteranosRaw = personas.filter(esVeterano)
+  const nuevos = personas.filter(r => !esVeterano(r))
 
-  const todos: Array<GraduadoRow & { horario: SolarAcademyHorario; formulario: string }> = nuevos.map(r => {
+  const toRow = (r: (typeof personas)[number]): GraduadoRow & { horario: SolarAcademyHorario; formulario: string } => {
     const { sede, horario } = parseSolarAcademySede((r.presencial_o_virtual as string) ?? null)
     const solar = toIso(r.solar)
     const graduacion = toIso(r.graduacion)
@@ -1058,7 +1067,15 @@ export async function getGraduadosEnRango(f: RecruitFilters = {}): Promise<Gradu
       horario,
       formulario: formLabel((r.form_id as string) ?? null),
     }
-  })
+  }
+
+  const todos = nuevos.map(toRow)
+  const veteranoRows: VeteranoRow[] = veteranosRaw
+    .map(r => {
+      const { horario, formulario, ...rest } = toRow(r); void horario; void formulario
+      return { ...rest, ventasPrevias: Number(r.previas) }
+    })
+    .sort((a, b) => a.graduacion.localeCompare(b.graduacion) || a.nombre.localeCompare(b.nombre, 'es'))
 
   // Mismos filtros de atributo que el resto del dashboard. Antes solo se
   // aplicaban sede y source; horario y formulario se ignoraban en silencio.
@@ -1077,7 +1094,8 @@ export async function getGraduadosEnRango(f: RecruitFilters = {}): Promise<Gradu
       .sort((a, b) => a.graduacion.localeCompare(b.graduacion) || a.nombre.localeCompare(b.nombre, 'es')),
     diasMedianos: median(filtradas.map(r => r.diasDesdeSolar)),
     excluidosPorFiltro: todos.length - filtradas.length,
-    veteranos,
+    veteranos: veteranoRows.length,
+    veteranoRows,
   }
 }
 

@@ -32,7 +32,7 @@ const links = [
   { href: '/canales/independiente', label: 'Independiente' },
 ]
 
-export default function Navbar() {
+export default function Navbar({ showComisiones = false }: { showComisiones?: boolean }) {
   const path = usePathname()
   const { data: session } = useSession()
   const role = (session?.user as any)?.role as string | undefined
@@ -55,7 +55,7 @@ export default function Navbar() {
 
   // admin y supervisor comparten la base (Horas, Canales) + Ventas + Asalariados;
   // Inicio y el resto de tabs (Finanzas, Promotores, Cuentas) son solo admin.
-  const allLinks =
+  const baseLinks =
     isCanal   ? canalLinks :
     isVentas  ? ventasLinks :
     (isAdmin || isSupervisor) ? [
@@ -70,6 +70,11 @@ export default function Navbar() {
         { href: '/accounts',    label: 'Cuentas'      },
       ] : []),
     ] : links
+
+  // Comisiones no depende del rol: lo decide el layout según el email.
+  const allLinks = showComisiones
+    ? [...baseLinks, { href: '/comisiones', label: 'Comisiones' }]
+    : baseLinks
 
   // Close on ESC
   useEffect(() => {
