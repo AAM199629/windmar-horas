@@ -643,7 +643,7 @@ export default function VentasDashboard({
         </div>
 
         {/* ── LIQUID GLASS SEGMENTED NAV (sticky) ── */}
-        <div data-pdf-ignore="true" style={{ position: 'sticky', top: 16, zIndex: 50, display: 'flex', justifyContent: 'center', marginTop: 22 }}>
+        <div data-pdf-ignore="true" style={{ position: 'sticky', top: 16, zIndex: 30, display: 'flex', justifyContent: 'center', marginTop: 22 }}>
           <div style={{
             display: 'flex', gap: 4, padding: 6, borderRadius: 999,
             background: 'rgba(255,255,255,0.38)',

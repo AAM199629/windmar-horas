@@ -236,7 +236,7 @@ export default function ReclutamientoDashboard() {
       </div>
 
       {/* ── Barra de filtros liquid glass (sticky) ── */}
-      <div style={{ position: 'sticky', top: 16, zIndex: 50, marginBottom: 22 }}>
+      <div style={{ position: 'sticky', top: 16, zIndex: 30, marginBottom: 22 }}>
         <div style={{ ...GLASS, borderRadius: 26, padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
 
           {/* Lo plegable: todo menos la fila de Solares, que es el control
