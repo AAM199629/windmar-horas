@@ -72,9 +72,11 @@ interface MentorTableProps {
   /** Cuando la data viene del fixture no hay link a Sales Team, así que
    *  graduados y ventas no se pueden calcular. */
   outcomesDisponibles: boolean
+  /** Clic en una fila: abre la vista por trainee filtrada a ese mentor. */
+  onSelectMentor?: (mentor: string) => void
 }
 
-export default function MentorTable({ rows, outcomesDisponibles }: MentorTableProps) {
+export default function MentorTable({ rows, outcomesDisponibles, onSelectMentor }: MentorTableProps) {
   if (!rows.length) return <p style={{ color: '#8A8A8F', fontSize: 13 }}>Sin mentores en este rango.</p>
 
   const tot = rows.reduce((a, r) => ({
@@ -105,7 +107,12 @@ export default function MentorTable({ rows, outcomesDisponibles }: MentorTablePr
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.mentor} style={{ background: i % 2 ? ZEBRA : '#fff' }}>
+            <tr
+              key={r.mentor}
+              onClick={onSelectMentor ? () => onSelectMentor(r.mentor) : undefined}
+              title={onSelectMentor ? `Ver los trainees de ${r.mentor}` : undefined}
+              style={{ background: i % 2 ? ZEBRA : '#fff', cursor: onSelectMentor ? 'pointer' : undefined }}
+            >
               <Td bold muted={r.mentor === 'Sin mentor'}>{r.mentor}</Td>
               <Td align="right" muted={!r.asignados}>{r.asignados ? r.asignados.toLocaleString('en-US') : '—'}</Td>
               <Td align="right">{r.asistieron.toLocaleString('en-US')}</Td>

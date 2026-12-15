@@ -10,6 +10,7 @@ import MentorTable, { type MentorRowView } from './components/MentorTable'
 import BreakdownTable, { type BreakdownRowView } from './components/BreakdownTable'
 import GraduadosTable, { type GraduadosView } from './components/GraduadosTable'
 import GraduadosModal from './components/GraduadosModal'
+import TraineeTable, { type RangoReclutas } from './components/TraineeTable'
 
 // ─── Tokens (mismo bloque que VentasDashboard / FinanceDashboard) ────────────
 const BLUE = '#1D429B', NAVY = '#21274E', ORANGE = '#F89B24'
@@ -89,6 +90,13 @@ interface Summary {
 
 const LOOKBACK_OPTIONS = [7, 14, 21, 30]
 
+/** Fecha local YYYY-MM-DD de hace n días. */
+function isoDaysAgo(n: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() - n)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 function fmtFecha(iso?: string): string {
   if (!iso) return '—'
   const [, m, d] = iso.split('-')
@@ -122,6 +130,11 @@ export default function ReclutamientoDashboard() {
   const [pieMode, setPieMode] = useState<PieMode>('citados')
   const [dim, setDim] = useState<BreakdownDim>('source')
   const [verGraduados, setVerGraduados] = useState(false)
+  const [vistaMentores, setVistaMentores] = useState<'mentor' | 'trainee'>('mentor')
+  const [mentorTrainee, setMentorTrainee] = useState('')
+  // Filtro propio de la vista "Por recluta": asistencia al Career Opportunity.
+  // Arranca en los últimos 90 días porque llegar a la 4ta venta toma meses.
+  const [rangoReclutas, setRangoReclutas] = useState<RangoReclutas>(() => ({ from: isoDaysAgo(90), to: isoDaysAgo(0) }))
 
   const [data, setData] = useState<Summary | null>(null)
   const [loading, setLoading] = useState(true)
@@ -657,7 +670,45 @@ export default function ReclutamientoDashboard() {
             <p style={EYEBROW}>Carga y resultados por mentor</p>
             <h2 style={SECTION_TITLE}>Mentores</h2>
             <div style={ACCENT_RULE} />
-            <MentorTable rows={data.mentores} outcomesDisponibles={data.outcomesDisponibles} />
+
+            <div style={{ display: 'flex', background: '#EEF3FD', borderRadius: 999, padding: 4, gap: 2, marginBottom: 18, width: 'fit-content' }}>
+              {(['mentor', 'trainee'] as const).map(v => (
+                <button
+                  key={v}
+                  onClick={() => setVistaMentores(v)}
+                  aria-pressed={vistaMentores === v}
+                  style={{
+                    border: 'none', borderRadius: 999, padding: '7px 18px', cursor: 'pointer',
+                    fontSize: 12.5, fontWeight: 600, fontFamily: SANS,
+                    transition: 'all .25s ease',
+                    color: vistaMentores === v ? '#fff' : BLUE,
+                    background: vistaMentores === v ? 'linear-gradient(180deg, #3D6BFF, #1D429B)' : 'transparent',
+                    boxShadow: vistaMentores === v ? '0 4px 14px rgba(61,107,255,0.35)' : 'none',
+                  }}
+                >
+                  {v === 'mentor' ? 'Por mentor' : 'Por recluta'}
+                </button>
+              ))}
+            </div>
+
+            {vistaMentores === 'mentor'
+              ? <MentorTable
+                  rows={data.mentores}
+                  outcomesDisponibles={data.outcomesDisponibles}
+                  onSelectMentor={m => {
+                    // Desde la tabla de mentores se lleva el mismo rango del Solar
+                    // para que los reclutas cuadren con la fila que se tocó.
+                    if (solar.from) setRangoReclutas({ from: solar.from, to: solar.to || solar.from })
+                    setMentorTrainee(m)
+                    setVistaMentores('trainee')
+                  }}
+                />
+              : <TraineeTable
+                  rango={rangoReclutas}
+                  onRangoChange={setRangoReclutas}
+                  mentor={mentorTrainee}
+                  onMentorChange={setMentorTrainee}
+                />}
           </div>
         </>
       )}
