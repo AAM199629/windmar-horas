@@ -685,21 +685,124 @@ export interface OutcomeDesdeSolar {
   primeraVenta: string | null
   /** Fecha de la venta con la que llegó a 4 puntos desde el Solar, o null. */
   graduacion: string | null
+  /** Ventas desde el Solar (todas, en orden). Vacío si es veterano. */
+  ventasDesde: VentaPuntos[]
+  /** Puntos acumulados desde el Solar (todas sus ventas, no solo hasta graduar). */
+  puntos: number
 }
 
 export function outcomeDesdeSolar(r: RecruitRow, outcomes: Map<string, MemberOutcome>): OutcomeDesdeSolar {
   const base = solarBase(r)
   const o = r.salesTeamMatchingId ? outcomes.get(r.salesTeamMatchingId) : undefined
-  if (!base || !o) return { base, veterano: false, primeraVenta: null, graduacion: null }
+  const vacio = { veterano: false, primeraVenta: null, graduacion: null, ventasDesde: [], puntos: 0 }
+  if (!base || !o) return { base, ...vacio }
   const previas = o.ventas.filter(v => v.fecha < base).reduce((s, v) => s + v.puntos, 0)
-  if (previas >= PUNTOS_PARA_GRADUAR) return { base, veterano: true, primeraVenta: null, graduacion: null }
+  if (previas >= PUNTOS_PARA_GRADUAR) return { base, ...vacio, veterano: true }
   const desde = o.ventas.filter(v => v.fecha >= base)
   let acum = 0, graduacion: string | null = null
   for (const v of desde) {
     acum += v.puntos
-    if (acum >= PUNTOS_PARA_GRADUAR) { graduacion = v.fecha; break }
+    if (graduacion === null && acum >= PUNTOS_PARA_GRADUAR) graduacion = v.fecha
   }
-  return { base, veterano: false, primeraVenta: desde[0]?.fecha ?? null, graduacion }
+  return { base, veterano: false, primeraVenta: desde[0]?.fecha ?? null, graduacion, ventasDesde: desde, puntos: acum }
+}
+
+// ─── Vista por recluta ───────────────────────────────────────────────────────
+//
+// Sección con filtros PROPIOS, independiente del filtro principal: un renglón
+// por recluta con mentor asignado que asistió al Career Opportunity (el Solar
+// Academy) dentro del rango que se elija ahí. Las columnas 1ra–4ta venta
+// cuentan VENTAS (un deal = una venta); los puntos solo deciden la graduación,
+// igual que en el resto del módulo.
+
+export type TraineeEstado = 'sin-match' | 'sin-venta' | 'en-progreso' | 'graduado' | 'veterano'
+
+export interface TraineeRow {
+  recruitmentId: string
+  nombre: string
+  mentor: string | null
+  sede: string | null
+  source: string | null
+  /** Fecha de asistencia al Career Opportunity (desde aquí se cuentan ventas). */
+  solar: string | null
+  reunionMentor: string | null
+  salesTeam: string | null
+  /** Fechas de cada venta desde el Solar, en orden. */
+  ventas: string[]
+  puntos: number
+  graduacion: string | null
+  estado: TraineeEstado
+}
+
+export function buildTraineeRows(rows: RecruitRow[], outcomes: Map<string, MemberOutcome> = new Map()): TraineeRow[] {
+  const out = rows.map((r): TraineeRow => {
+    const o = outcomeDesdeSolar(r, outcomes)
+    const matched = Boolean(r.salesTeamMatchingId && outcomes.has(r.salesTeamMatchingId))
+    const estado: TraineeEstado =
+      o.veterano ? 'veterano'
+      : o.graduacion ? 'graduado'
+      : o.ventasDesde.length ? 'en-progreso'
+      : matched ? 'sin-venta'
+      : 'sin-match'
+    return {
+      recruitmentId: r.recruitmentId,
+      nombre: r.name,
+      mentor: r.mentor || null,
+      sede: r.sede || null,
+      source: r.source && r.source !== SOURCE_VACIO ? r.source : null,
+      solar: o.base,
+      reunionMentor: r.stages.reunionMentor,
+      salesTeam: r.salesTeamCreatedDate,
+      ventas: o.ventasDesde.map(v => v.fecha),
+      puntos: o.puntos,
+      graduacion: o.graduacion,
+      estado,
+    }
+  })
+  return out.sort((a, b) =>
+    (a.mentor ?? '').localeCompare(b.mentor ?? '', 'es') ||
+    b.puntos - a.puntos || b.ventas.length - a.ventas.length ||
+    a.nombre.localeCompare(b.nombre, 'es'))
+}
+
+export interface ReclutasConMentor {
+  from: string
+  to: string
+  rows: TraineeRow[]
+  outcomesDisponibles: boolean
+}
+
+/**
+ * Reclutas con mentor que asistieron al Career Opportunity entre from y to,
+ * sin los filtros del dashboard. "Asistió" usa la primera de las 4 sesiones
+ * (asistioDate), igual que el funnel; el Solar es un evento de un día.
+ */
+export async function getReclutasConMentor(from: string, to: string): Promise<ReclutasConMentor> {
+  let rows: RecruitRow[]
+  if (await recruitTableExists()) {
+    const pool = getRedshiftPool()
+    const res = await pool.query(
+      `${SELECT_ROW}
+       WHERE st.mentor_asignado_id IS NOT NULL
+         AND ${ASISTIO_SQL} BETWEEN DATEADD(day, -7, $1::date) AND DATEADD(day, 7, $2::date)`,
+      [from, to],
+    )
+    rows = res.rows.map(mapRow)
+  } else {
+    rows = loadFromFixture()
+  }
+  // El filtro exacto va en TS con asistioDate (la más temprana de las sesiones);
+  // el SQL trae un margen porque COALESCE toma la primera columna no nula.
+  rows = rows.filter(r => r.mentor && inRange(asistioDate(r), from, to))
+
+  const ids = [...new Set(rows.map(r => r.salesTeamMatchingId).filter((x): x is string => Boolean(x)))]
+  let outcomes = new Map<string, MemberOutcome>()
+  try {
+    outcomes = await getMemberOutcomes(ids)
+  } catch (err) {
+    console.error('[reclutamiento] outcomes de reclutas no disponibles:', (err as Error).message)
+  }
+  return { from, to, rows: buildTraineeRows(rows, outcomes), outcomesDisponibles: outcomes.size > 0 }
 }
 
 /** Ventas activas por email, deduplicadas por deal, con sus puntos. El filtro
